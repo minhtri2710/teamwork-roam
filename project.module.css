@@ -1,0 +1,7 @@
+.view {
+	box-sizing: border-box;
+	height: 100%;
+	overflow-y: auto;
+	overflow-wrap: anywhere;
+	padding: 16px;
+}

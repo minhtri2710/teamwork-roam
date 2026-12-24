@@ -1,0 +1,192 @@
+// The worker's part in a real session worker: the prompt section, the ownership gate, who may call what, and a review
+// that a restart cuts off.
+import assert from "node:assert/strict";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, before, it } from "node:test";
+import { fileURLToPath } from "node:url";
+import {
+	type Ctx,
+	BACKGROUND_CONTEXT as context,
+	type PiRoamPrincipal,
+	until,
+	withTicks,
+} from "@earendil-works/pi-roam/v1";
+import { type MachineId, ThisDevice } from "@earendil-works/pi-roam/v1/environments";
+import { OneThing } from "@earendil-works/pi-roam/v1/server";
+import {
+	builtInPlugin,
+	ids,
+	owner as machineOwner,
+	type PagePerson,
+	TEST_MODEL_PROVIDER,
+	type TestHarness,
+	type TestServer,
+	testHarness,
+	testServer,
+	within,
+} from "@earendil-works/pi-roam/v1/testing";
+import { fauxAssistantMessage, fauxToolCall, type Message } from "@earendil-works/pi-roam/v1/worker";
+import { type ProjectId, ProjectKind } from "../contract.ts";
+import type { Project } from "../src/project.ts";
+
+const ROOT = fileURLToPath(new URL("../", import.meta.url));
+const T = "tools.beowulf__teamwork__project__";
+const SPAWN = "tools.pi__subagents__tools__spawn";
+const BUILT_IN = ["subagents", "environments", "tools"].map(builtInPlugin);
+
+let folder: string;
+let server: TestServer;
+let owner: PagePerson;
+let h: TestHarness;
+
+before(async () => {
+	folder = await mkdtemp(join(tmpdir(), "teamwork-worker-"));
+	server = await testServer({ plugins: [ROOT, TEST_MODEL_PROVIDER] }, context);
+	owner = await machineOwner(server, context);
+	const machine = await server.host.root(async (ctx) => {
+		const one = await ctx.get(OneThing, { kind: ThisDevice.name });
+		return (await until(one.thing, (thing) => thing !== "", within("This device", ctx))) as MachineId;
+	}, context);
+	const location = { machine, folder: ids.folder(folder) };
+	h = await testHarness(server, { plugins: [ROOT, ...BUILT_IN], settings: "agent thing", location }, context);
+});
+after(async () => {
+	await h?.close(context);
+	await server?.close(context);
+	await rm(folder, { recursive: true, force: true });
+});
+
+type Step = (request: { messages: readonly Message[] }, options?: { signal?: AbortSignal }) => unknown;
+const calls = (tool: string, args: object) =>
+	fauxAssistantMessage([fauxToolCall(tool, args as never)], { stopReason: "toolUse" });
+/** What a request's agent was asked last. */
+const asked = (messages: readonly Message[]) => JSON.stringify(messages.findLast(({ role }) => role === "user"));
+const isMain = (messages: readonly Message[]) =>
+	messages.some((message) => message.role === "user" && JSON.stringify(message).includes("go main"));
+/** The gate a request's reviewer is, by its task; undefined: another agent's request. */
+const gateOf = (messages: readonly Message[]) =>
+	/You are an independent reviewer, the ([a-z-]+) of/.exec(asked(messages))?.[1];
+const verdict = (pass: boolean, summary: string) => {
+	const said = pass ? "PASS" : "FAIL";
+	return calls("reply", { verdict: said, summary, requirements: [{ id: "R1", verdict: said }] });
+};
+const answersWith = (step: Step) => h.respond(Array.from({ length: 100 }, () => step) as never);
+
+/** Runs `code` as the main agent's script; `others` answers for its subagents. Gives the script's result text. */
+async function script(code: string, others: Step = () => fauxAssistantMessage("ok")): Promise<string> {
+	let ran = false;
+	answersWith((request, options) => {
+		if (!isMain(request.messages)) return others(request, options);
+		if (ran || !asked(request.messages).includes("go main")) return fauxAssistantMessage("ok");
+		ran = true;
+		return calls("codemode", { code });
+	});
+	await h.ask("go main", context);
+	return h.results().at(-1)!.text;
+}
+
+async function asOwner<T>(fn: (ctx: Ctx<PiRoamPrincipal>) => Promise<T>): Promise<T> {
+	return (await server.client(owner, context)).root(fn, context);
+}
+
+/** An approved project with one planned milestone. */
+async function running(name: string): Promise<ProjectId> {
+	const requirements = [{ id: "R1", text: "Greets", check: "run it" }];
+	const request = JSON.stringify({ kind: "general", objective: name, requirements, ruledOut: [] });
+	const said = await script(`return await ${T}propose({ name: "${name}", request: ${request} })`);
+	const project = /"project":\s*"([^"]+)"/.exec(said)?.[1] as ProjectId;
+	assert.ok(project, said);
+	await decide(project, (it, ctx) => it.approve({ revision: 1 }, ctx));
+	const milestones = JSON.stringify([{ title: "Greet", goal: "It greets", requirements: ["R1"] }]);
+	assert.match(
+		await script(`return await ${T}plan({ project: "${project}", milestones: ${milestones} })`),
+		/"ok":\s*true/,
+	);
+	return project;
+}
+
+function decide(project: ProjectId, step: (it: Decider, ctx: Ctx<PiRoamPrincipal>) => Promise<null>) {
+	return asOwner(async (ctx) => {
+		const held = withTicks(await ctx.get(ProjectKind.contract, { workspace: h.workspace, thing: project }), "decide");
+		return step(held!, ctx);
+	});
+}
+type Decider = {
+	approve(args: { revision: number }, ctx: Ctx<PiRoamPrincipal>): Promise<null>;
+	stop(args: { note: string }, ctx: Ctx<PiRoamPrincipal>): Promise<null>;
+};
+
+const reaches = (project: ProjectId, wanted: (now: Project) => boolean) =>
+	asOwner(async (ctx) => {
+		const held = withTicks(await ctx.get(ProjectKind.contract, { workspace: h.workspace, thing: project }), "read")!;
+		return until(held.project, (now) => now !== undefined && wanted(now), within("the project", ctx));
+	});
+
+it("guides the main agent only while a project is active, and sends a milestone back on one objection", async () => {
+	await script("return 1");
+	assert.equal(h.sections().has("teamwork"), false);
+	const project = await running("Objected");
+	const reviewers: boolean[] = [];
+	const said = await script(`return await ${T}submit({ project: "${project}", evidence: "ran it" })`, (request) => {
+		reviewers.push(JSON.stringify(request.messages).includes("You run the teamwork projects below"));
+		const gate = gateOf(request.messages);
+		return verdict(gate !== "challenger", `${gate} spoke`);
+	});
+	const guided = h.sections().get("teamwork") ?? "";
+	assert.match(guided, /You run the teamwork projects below/);
+	assert.ok(guided.includes("challenger spoke"), guided);
+	assert.deepEqual(reviewers, [false, false, false], "three gates, no Success Auditor, none guided");
+	assert.match(said, /"passed":\s*false/);
+	assert.match(said, /"roundsLeft":\s*2/);
+
+	await decide(project, (it, ctx) => it.stop({ note: "" }, ctx));
+	await script("return 1");
+	assert.equal(h.sections().get("teamwork") ?? "", "");
+});
+
+it("keeps workers to the paths they own, also from a script", async () => {
+	const project = await running("Owned");
+	const said = await script(
+		`await ${T}own({ project: "${project}", workers: [{ name: "ann", paths: ["a"] }] });
+		const tried = async (run) => { try { await run(); return "wrote"; } catch (error) { return String(error); } };
+		const main = await tried(() => tools.write({ path: "a/x.txt", content: "main" }));
+		const free = await tried(() => tools.write({ path: "free.txt", content: "main" }));
+		await ${SPAWN}({ name: "ann", task: "write yours", once: true });
+		return { main, free };`,
+		({ messages }) => {
+			const write = (path: string) => `try { await tools.write({ path: "${path}", content: "ann" }) } catch {}`;
+			return messages.at(-1)?.role === "user"
+				? calls("codemode", { code: `${write("a/x.txt")}; ${write("b.txt")}` })
+				: fauxAssistantMessage("ok");
+		},
+	);
+	assert.match(said, /a\/x\.txt belongs to ann/);
+	assert.match(said, /"free":\s*"wrote"/);
+	assert.equal(await readFile(join(folder, "a/x.txt"), "utf8"), "ann");
+	await assert.rejects(readFile(join(folder, "b.txt")), /ENOENT/);
+	await decide(project, (it, ctx) => it.stop({ note: "" }, ctx));
+});
+
+it("finishes a review that a restart cut off, as the same round", async () => {
+	const project = await running("Restarted");
+	const seen: string[] = [];
+	const code = `return await ${T}submit({ project: "${project}", evidence: "ran it" })`;
+	const asking = script(code, ({ messages }, options) => {
+		seen.push(gateOf(messages) ?? "none");
+		return new Promise((_, reject) => options?.signal?.addEventListener("abort", () => reject(new Error("cut off"))));
+	});
+	asking.catch(() => {});
+	while (seen.length < 3) await new Promise((resolve) => setTimeout(resolve, 20));
+	answersWith(({ messages }) =>
+		gateOf(messages) === undefined ? fauxAssistantMessage("ok") : verdict(true, "checked"),
+	);
+	await h.restart(context);
+	const done = await reaches(project, ({ status }) => status === "done");
+	assert.equal(done.milestones[0]!.rounds.length, 1);
+	assert.deepEqual(
+		done.milestones[0]!.rounds[0]!.verdicts.map(({ gate, summary }) => [gate, summary]),
+		["critic", "challenger", "auditor", "success-auditor"].map((gate) => [gate, "checked"]),
+	);
+});

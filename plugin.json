@@ -1,0 +1,9 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "beowulf.teamwork",
+	"version": "0.1.0",
+	"title": "Teamwork",
+	"description": "Projects a person approves first, run in milestones that independent reviewers must pass.",
+	"icon": "group",
+	"requires": ["pi.harness", "pi.sessions", "pi.subagents"]
+}

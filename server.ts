@@ -1,0 +1,138 @@
+// The project kind on the server: its state in one stored value, and a person's decisions told to the session's agent.
+import {
+	type Ctx,
+	defineFacet,
+	forbidden,
+	type Host,
+	invalid,
+	type PiRoamPrincipal,
+	sessionOf,
+	until,
+	type WorkspaceId,
+} from "@earendil-works/pi-roam/v1";
+import {
+	callerKey,
+	ServerRuntime,
+	SessionAccess,
+	thingServer,
+	WorkspaceKindOf,
+} from "@earendil-works/pi-roam/v1/server";
+import { SessionControl, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import { ProjectKind } from "./contract.ts";
+import { messages } from "./messages.ts";
+import { teamworkPlugin } from "./plugin.ts";
+import * as steps from "./src/project.ts";
+
+const State = teamworkPlugin.thingValue(ProjectKind, "state", {
+	version: 1,
+	schema: steps.Project,
+	empty: steps.EMPTY,
+});
+
+export default defineFacet((host) => {
+	thingServer(host, ProjectKind, {
+		values: [State],
+		implement: ({ thing, workspace, self }) => {
+			const state = State.at(self, thing);
+			const runtime = self.registry(ServerRuntime);
+			const place = self.get(WorkspaceKindOf, { workspace }).kind;
+			/** Applies `step` in one transaction; answers the project as it left it. */
+			const change = async (step: (project: steps.Project) => void, ctx: Ctx<PiRoamPrincipal>) => {
+				let after = steps.EMPTY;
+				await state.update((project) => {
+					step(project);
+					project.revision += 1;
+					after = JSON.parse(JSON.stringify(project));
+					return project;
+				}, ctx);
+				return after;
+			};
+			const agentStep = async (step: (project: steps.Project) => void, ctx: Ctx<PiRoamPrincipal>) => {
+				await change(step, ctx);
+				return null;
+			};
+			/** A person's decision: saved, then told to the session's main agent in their name. */
+			const decide = async (step: (project: steps.Project) => void, text: string, ctx: Ctx<PiRoamPrincipal>) => {
+				if ((await until(place, () => true, ctx)) !== SessionWorkspace.name)
+					throw invalid("args", "teamwork: the project is in no session", {
+						message: messages.message("noSession"),
+					});
+				await maySend(workspace, ctx);
+				const { revision } = await change(step, ctx);
+				await tell(
+					runtime.value.host,
+					workspace,
+					`${thing}:${revision}`,
+					`[teamwork project ${thing}] ${text}`,
+					ctx,
+				);
+				return null;
+			};
+			return {
+				project: () => state.value,
+				revise: (request, ctx) => agentStep((project) => steps.revise(project, request), ctx),
+				plan: ({ milestones }, ctx) => agentStep((project) => steps.plan(project, milestones), ctx),
+				own: ({ workers }, ctx) => agentStep((project) => steps.own(project, workers), ctx),
+				halt: ({ status, reason }, ctx) => agentStep((project) => steps.halt(project, status, reason), ctx),
+				openRound: ({ run, evidence }, ctx) => change((project) => steps.openRound(project, run, evidence), ctx),
+				closeRound: ({ run, verdicts }, ctx) => change((project) => steps.closeRound(project, run, verdicts), ctx),
+				approve: ({ revision }, ctx) =>
+					decide((project) => steps.approve(project, revision), "I approve the request. Start.", ctx),
+				sendBack: ({ revision, note }, ctx) => {
+					if (note.trim() === "")
+						throw invalid("args", "teamwork: a note is needed", { message: messages.message("noteNeeded") });
+					const text = `I don't approve the request yet. Propose it again with this changed: ${note}`;
+					return decide((project) => steps.sendBack(project, revision, note), text, ctx);
+				},
+				stop: ({ note }, ctx) =>
+					decide(
+						steps.stop,
+						`I stopped the project. Stop its subagents and work no further on it. ${note}`.trim(),
+						ctx,
+					),
+				resume: ({ note }, ctx) =>
+					decide(
+						(project) => steps.resume(project, note.trim()),
+						`I resumed the project. Go on. ${note}`.trim(),
+						ctx,
+					),
+			};
+		},
+		making: async ({ thing, input }, ctx) => {
+			steps.checkRequest(input);
+			await State.start(thing, { ...steps.EMPTY, request: input }, ctx);
+		},
+	});
+});
+
+/** Refuses a person who may not write to the session's agent: a decision speaks to it in their name. */
+async function maySend(workspace: WorkspaceId, ctx: Ctx<PiRoamPrincipal>): Promise<void> {
+	const { principal } = ctx;
+	if (principal?.kind !== "person") throw forbidden("teamwork: only a person decides");
+	const access = await ctx.get(SessionAccess, { session: sessionOf(workspace), callerKey: callerKey(principal) });
+	const answer = await until(access.answer, (now) => now !== undefined, ctx);
+	if (answer?.ticks.includes("send") !== true)
+		throw forbidden("teamwork: you may not write to this session's agent", {
+			message: messages.message("mayNotSend"),
+		});
+}
+
+async function tell(
+	host: Pick<Host<PiRoamPrincipal>, "root">,
+	workspace: WorkspaceId,
+	requestId: string,
+	text: string,
+	ctx: Ctx<PiRoamPrincipal>,
+): Promise<void> {
+	const { principal } = ctx;
+	if (principal?.kind !== "person") return;
+	const author = { kind: "person", person: principal.person, name: principal.name } as const;
+	await host.root(
+		async (root) =>
+			(await root.get(SessionControl, { session: sessionOf(workspace) })).send(
+				{ text, author, requestId, whenBusy: "steer" },
+				root,
+			),
+		ctx,
+	);
+}

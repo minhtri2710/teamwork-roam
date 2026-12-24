@@ -1,0 +1,53 @@
+# Teamwork
+
+For larger work that must be right. The agent writes down what you want, you approve it, and the work runs in
+milestones that independent reviewers must pass. It uses Pi Roam's own subagents.
+
+A port of [pi-teamwork](https://github.com/minhtri2710/pi-teamwork), a Pi CLI extension.
+
+## Use
+
+1. In a session, ask for it: "Run this as a teamwork project: ...". The agent agrees on the goal with you, then opens a
+   **project** beside the conversation: an objective, and requirements, each with how it is checked.
+2. Read it and choose **Approve**, or write a note and choose **Send back**. No work starts before you approve, and no
+   agent can approve.
+3. The agent plans milestones and works on them, with subagents where that helps. For each milestone it submits
+   evidence, and the plugin starts the reviewers itself:
+
+   | Kind of project | Reviewers |
+   | --- | --- |
+   | general | critic, challenger, auditor |
+   | review (of a document) | critic, auditor |
+   | math (a proof) | verifier, critic, auditor |
+
+   After the last milestone, a Success Auditor also checks every requirement.
+4. One objection sends the milestone back. After three failed rounds the project is **blocked** until you choose
+   **Resume**, which gives three more. You can **Stop** a project and resume it later.
+
+The project shows its status, milestones, each reviewer's verdict and who owns which paths. It survives a restart; a
+review that was cut off starts its unfinished reviewers again.
+
+## Limits
+
+- Reviewers are told to change nothing, but they can run commands, so nothing stops a command that changes files.
+- While subagents own paths, `edit` and `write` are refused outside them. Shell commands are not checked.
+- Stop does not end reviewers that are running. Their verdicts no longer count, and the agent is told to stop its
+  subagents.
+- Reviewers use the session agent's model, and each round starts two to five of them.
+- Projects work in sessions with code mode and subagents on.
+
+## What differs from the original
+
+- The session's main agent runs the project. There is no separate orchestrator process.
+- One-off jobs without a project are left to Pi Roam's subagents.
+- Left out: tournaments, model fallbacks, nudges to an idle orchestrator, archiving, and the `request.md`, `plan.md`
+  and `progress.md` files (the project holds them).
+
+## Develop
+
+```sh
+npm install --ignore-scripts
+npm run link   # links the Pi Roam installed on this machine; again after each npm install
+npm run check
+npm test
+```

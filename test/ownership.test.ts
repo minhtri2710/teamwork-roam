@@ -1,0 +1,47 @@
+// The ownership gate's decision on real files: links followed, others' paths refused.
+import assert from "node:assert/strict";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, before, it } from "node:test";
+import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
+import { NodeExecutionEnv } from "@earendil-works/pi-roam/v1/worker";
+import { refusal } from "../src/ownership.ts";
+
+const WORKERS = [
+	{ name: "ann", paths: ["src/a/"] },
+	{ name: "ben", paths: ["src/b.ts"] },
+];
+let folder: string;
+let env: NodeExecutionEnv;
+
+before(async () => {
+	folder = await mkdtemp(join(tmpdir(), "teamwork-own-"));
+	env = new NodeExecutionEnv({ cwd: folder });
+	await mkdir(join(folder, "src/a"), { recursive: true });
+	await writeFile(join(folder, "src/b.ts"), "");
+	await symlink(join(folder, "src/b.ts"), join(folder, "src/a/link.ts"));
+	await symlink(join(folder, "nowhere"), join(folder, "src/a/dangling.ts"));
+});
+after(() => rm(folder, { recursive: true, force: true }));
+
+const refused = (caller: string | undefined, path: string) => refusal(WORKERS, caller, path, env, context);
+
+it("lets an owner write its own paths alone, new files and absolute paths too", async () => {
+	assert.equal(await refused("ann", "src/a/new/deep.ts"), undefined);
+	assert.equal(await refused("ann", join(folder, "src/a/x.ts")), undefined);
+	assert.match((await refused("ann", "src/b.ts")) ?? "", /outside the paths you own/);
+	assert.match((await refused("ann", "src/a/../c.ts")) ?? "", /outside the paths you own/);
+	assert.match((await refused("ann", "src/ab.ts")) ?? "", /outside the paths you own/);
+});
+
+it("follows links, and refuses one that leads nowhere", async () => {
+	assert.match((await refused("ann", "src/a/link.ts")) ?? "", /outside the paths you own/);
+	assert.match((await refused("ann", "src/a/dangling.ts")) ?? "", /can't tell/);
+});
+
+it("keeps everyone else out of owned paths only", async () => {
+	assert.match((await refused(undefined, "src/b.ts")) ?? "", /belongs to ben/);
+	assert.match((await refused("carl", "src/B.ts")) ?? "", /belongs to ben/);
+	assert.equal(await refused(undefined, "README.md"), undefined);
+});

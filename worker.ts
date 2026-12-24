@@ -1,0 +1,335 @@
+// The project kind on a session's worker: the agent's tools, the prompt section that guides the main agent while a
+// project runs, and the ownership gate. `submit` starts the reviewers itself and records what they reply, so the main
+// agent neither words their task nor reports their verdict.
+import {
+	agentTool,
+	arr,
+	bool,
+	type Ctx,
+	contribute,
+	defineFacet,
+	described,
+	int,
+	type JsonObject,
+	obj,
+	opt,
+	type PiRoamPrincipal,
+	str,
+	Workspace,
+	withTicks,
+} from "@earendil-works/pi-roam/v1";
+import { conversationKey } from "@earendil-works/pi-roam/v1/harness";
+import { SubagentToolsKind } from "@earendil-works/pi-roam/v1/subagents";
+import { chord, hook, type ToolExecutionApi, ToolTask } from "@earendil-works/pi-roam/v1/worker";
+import {
+	answered,
+	defineTool,
+	getThingWith,
+	makeAsAgents,
+	SessionHarness,
+	type SessionObjects,
+	SessionSettings,
+	thingHarness,
+	thingTools,
+} from "@earendil-works/pi-roam/v1/worker/harness";
+import { HALT, ProjectId, ProjectKind, Workers } from "./contract.ts";
+import { teamworkPlugin } from "./plugin.ts";
+import { FINAL_GATE, type Gate, gateTask, judge, replySchema } from "./src/gates.ts";
+import { refusal } from "./src/ownership.ts";
+import {
+	current,
+	Evidence,
+	Milestones,
+	Project,
+	Request,
+	requiredGates,
+	roundOf,
+	Verdict,
+	type Verdict as VerdictOf,
+} from "./src/project.ts";
+
+const tool = (verb: string) => agentTool(ProjectKind.name, verb);
+const SPAWN = agentTool(SubagentToolsKind.name, "spawn");
+const STOP = agentTool(SubagentToolsKind.name, "stop");
+const OPEN = agentTool(Workspace.name, "open");
+const ASK = agentTool(Workspace.name, "ask");
+
+/** What a reviewer gets: reading and commands. No edit or write, none of the project's tools. */
+const REVIEW_TOOLS = ["read", "bash", "codemode"];
+
+export default defineFacet((host, self) => {
+	thingTools(self, ProjectKind, {
+		description:
+			"Teamwork projects: larger work a person approves first, run in milestones that independent reviewers must pass.",
+		instructions: INSTRUCTIONS,
+		tools: ({ here }) => [propose(here), read(), plan(), own(), submit(), halt()],
+	});
+	contribute(host, teamworkPlugin.id("running"), (self) => {
+		const settings = self.registry(SessionSettings);
+		const harness = self.registry(SessionHarness);
+		thingHarness(self, ProjectKind, (things) => {
+			const projects = () =>
+				things.flatMap(({ thing, ref }) => {
+					const project = withTicks(ref, "read")?.project.value;
+					return project === undefined ? [] : [{ thing, name: ref.name.value, project }];
+				});
+			return {
+				prompt: [
+					{
+						key: "teamwork",
+						render: ({ conversationId }) => {
+							const known = settings.value;
+							if (known?.known !== true || known.main !== conversationKey(conversationId)) return undefined;
+							const active = projects().filter(({ project }) => ["running", "blocked"].includes(project.status));
+							if (active.length === 0) return undefined;
+							return [GUIDE, ...active.map(({ thing, name, project }) => standing(thing, name, project))].join(
+								"\n\n",
+							);
+						},
+					},
+				],
+				hooks: [
+					hook(ToolTask, {
+						beforeTool: async (call, api, context) => {
+							if (call.name !== "edit" && call.name !== "write") return undefined;
+							const workers = projects().flatMap(({ project }) =>
+								project.status === "running" ? project.workers : [],
+							);
+							const { path } = call.arguments;
+							if (workers.length === 0 || typeof path !== "string") return undefined;
+							const key = conversationKey(api.conversationId);
+							const known = settings.value;
+							const name = known?.known === true ? known.conversations.get(key)?.name : undefined;
+							const open = harness.value;
+							const location = await open?.location(key, context);
+							const env = location === undefined ? undefined : await open?.env(location, context);
+							// Nowhere to write: the tool says so itself.
+							if (env === undefined) return undefined;
+							const block = await refusal(workers, name, path, env, context);
+							return block === undefined ? undefined : { block };
+						},
+					}),
+				],
+			};
+		});
+	});
+});
+
+const INSTRUCTIONS = [
+	"For work that takes several steps and must be right. For a one-off job, use subagents without a project.",
+	"First agree on the goal with the person: ask what is unclear and what they rule out. Then propose: an objective, and " +
+		"requirements R1, R2, ... each with how it is checked (a command, a measurement, a rubric). ruledOut names shortcuts " +
+		"they don't want: libraries, open-source-core (copying core logic), external-tools (handing them core work), " +
+		"read-tests (reading tests to guess the answer).",
+	`Show it with ${OPEN}({ thing: project }) and tell the person to approve it or send it back there. Then end your turn: ` +
+		"their decision comes as a message, and no agent can approve. Sent back: call propose again with `project`.",
+	"kind: general (software, research; gates critic, challenger, auditor), review (a review of a document; critic, " +
+		"auditor), math (a proof; verifier, critic, auditor). After the last milestone's gates the Success Auditor checks " +
+		"every requirement.",
+].join("\n");
+
+const GUIDE = [
+	"You run the teamwork projects below for the person who approved them.",
+	`1. Without a plan, write one with ${tool("plan")}: milestones in order, each with a goal that can be checked and the ` +
+		"requirement ids it covers, together covering all. A small change is one milestone.",
+	`2. Work on the current milestone only. Give separate parts to subagents (${SPAWN}); before two edit at once, give ` +
+		`each its own paths with ${tool("own")}. Check what they report yourself.`,
+	`3. When its goal is met, call ${tool("submit")} with evidence: what changed, where, and each command you ran with its ` +
+		"real result. Independent reviewers check it; the call takes as long as they do, so set no timeout on its script. " +
+		"Only this passes a milestone. After an objection, fix what it says and submit again.",
+	`4. A decision only the person can make: ${ASK}. When you can't go on without them, or the goal can't be reached, ` +
+		`call ${tool("halt")}. A blocked project waits for the person to resume it: do no work on it.`,
+	"Never weaken, skip or fake a check to get past a gate.",
+].join("\n");
+
+/** Where a project stands, for the prompt. */
+function standing(thing: string, name: string, project: Project): string {
+	const milestone = current(project);
+	const last = milestone?.rounds.at(-1);
+	const state = {
+		project: thing,
+		name,
+		status: project.status,
+		...(project.reason === null ? {} : { reason: project.reason }),
+		...(project.note === null ? {} : { personSaid: project.note }),
+		request: project.request,
+		milestones: project.milestones.map(({ id, title, done }) => ({ id, title, done })),
+		...(milestone === undefined
+			? {}
+			: {
+					current: {
+						id: milestone.id,
+						goal: milestone.goal,
+						requirements: milestone.requirements,
+						roundsLeft: milestone.allowed - milestone.rounds.length,
+						...(last === undefined ? {} : { objections: last.verdicts.filter(({ pass }) => !pass) }),
+					},
+				}),
+		...(project.workers.length === 0 ? {} : { owners: project.workers }),
+	};
+	return JSON.stringify(state).replaceAll("<", "\\u003c");
+}
+
+const Id = described(ProjectId, `From propose's answer or ${agentTool(Workspace.name, "things")}`);
+
+/** Project `project` as the agents may work on it, for one call. */
+const working = (project: ProjectId, ctx: Ctx<PiRoamPrincipal>) => getThingWith(ProjectKind, project, "work", ctx);
+
+function propose(here: SessionObjects["here"]) {
+	return defineTool({
+		name: "propose",
+		description:
+			"Writes a project's request for the person to approve; with `project`, replaces that draft's. Read this " +
+			`namespace's instructions first. Answers \`{ project }\`; next call ${OPEN}({ thing: project }) and end your turn.`,
+		scope: "main",
+		parameters: obj({ project: opt(Id), name: str({ min: 1, max: 200 }), request: Request }),
+		structuredOutputSchema: obj({ project: ProjectId }),
+		execute: async ({ project, name, request }, _api, context) =>
+			answered({
+				project: await chord(async (ctx) => {
+					if (project === undefined)
+						return makeAsAgents(here, undefined, ProjectKind, { name, input: request }, ctx);
+					await (await working(project, ctx)).revise(request, ctx);
+					return project;
+				}, context),
+			}),
+	});
+}
+
+function read() {
+	return defineTool({
+		name: "read",
+		description: "Reads a project: its request, status, milestones with every round's verdicts, and owners.",
+		parameters: obj({ project: Id }),
+		structuredOutputSchema: Project,
+		replay: "safe",
+		execute: async ({ project }, _api, context) =>
+			answered(await chord(async (ctx) => (await working(project, ctx)).project.value, context)),
+	});
+}
+
+const Done = obj({ ok: bool() });
+
+function plan() {
+	return defineTool({
+		name: "plan",
+		description:
+			"Writes an approved project's milestones (1 to 12, M1, M2, ... in order), together covering every requirement. " +
+			"Can be replaced until the first submit.",
+		scope: "main",
+		parameters: obj({ project: Id, milestones: Milestones }),
+		structuredOutputSchema: Done,
+		execute: async ({ project, milestones }, _api, context) => {
+			await chord(async (ctx) => (await working(project, ctx)).plan({ milestones }, ctx), context);
+			return answered({ ok: true });
+		},
+	});
+}
+
+function own() {
+	return defineTool({
+		name: "own",
+		description:
+			"Says which subagent (by name) alone may edit which files and folders, relative to its folder, replacing what was " +
+			"set; [] ends it. Then edit and write refuse a named one outside its paths and everyone else inside them. Shell " +
+			"commands are not checked. Call it before you spawn them; a passed milestone ends it.",
+		scope: "main",
+		parameters: obj({ project: Id, workers: Workers }),
+		structuredOutputSchema: Done,
+		execute: async ({ project, workers }, _api, context) => {
+			await chord(async (ctx) => (await working(project, ctx)).own({ workers }, ctx), context);
+			return answered({ ok: true });
+		},
+	});
+}
+
+function halt() {
+	return defineTool({
+		name: "halt",
+		description:
+			"Halts a running project until the person resumes it: blocked when it needs something from them (say what), failed " +
+			"when its goal can't be reached.",
+		scope: "main",
+		parameters: obj({ project: Id, ...HALT }),
+		structuredOutputSchema: Done,
+		execute: async ({ project, status, reason }, _api, context) => {
+			await chord(async (ctx) => (await working(project, ctx)).halt({ status, reason }, ctx), context);
+			return answered({ ok: true });
+		},
+	});
+}
+
+function submit() {
+	return defineTool({
+		name: "submit",
+		description:
+			"Submits the current milestone: independent reviewers check it with your evidence, and it passes only when all do. " +
+			"Waits for them (minutes). Answers the round's verdicts and the project's status.",
+		scope: "main",
+		// Safe: the round is this call's own (its task's id), and a rerun finds the reviewers it started.
+		replay: "safe",
+		parameters: obj({ project: Id, evidence: Evidence }),
+		structuredOutputSchema: obj({
+			milestone: str(),
+			passed: bool(),
+			verdicts: arr(Verdict),
+			status: str(),
+			roundsLeft: int(),
+		}),
+		execute: async ({ project: id, evidence }, api, context) => {
+			const run = Number(api.taskId);
+			let project = await chord(async (ctx) => (await working(id, ctx)).openRound({ run, evidence }, ctx), context);
+			if (roundOf(project, run) === undefined) {
+				const verdicts = await review(project, run, api, context);
+				project = await chord(async (ctx) => (await working(id, ctx)).closeRound({ run, verdicts }, ctx), context);
+			}
+			const { milestone, round } = roundOf(project, run)!;
+			return answered({
+				milestone: milestone.id,
+				passed: round.passed,
+				verdicts: round.verdicts,
+				status: project.status,
+				roundsLeft: milestone.allowed - milestone.rounds.length,
+			});
+		},
+	});
+}
+
+type Context = Parameters<ToolExecutionApi["agent"]>[0];
+
+/** Runs the current milestone's gates at once, then the Success Auditor when they passed and it is due. */
+async function review(project: Project, run: number, api: ToolExecutionApi, context: Context): Promise<VerdictOf[]> {
+	const gates = requiredGates(project);
+	const check = (gate: Gate) => reviewed(project, gate, run, api, context);
+	const verdicts = await Promise.all(gates.filter((gate) => gate !== FINAL_GATE).map(check));
+	if (gates.includes(FINAL_GATE) && verdicts.every(({ pass }) => pass)) verdicts.push(await check(FINAL_GATE));
+	return verdicts;
+}
+
+/** One gate: a fresh subagent's reply. One a restart cut off is stopped and started again under another name. */
+async function reviewed(
+	project: Project,
+	gate: Gate,
+	run: number,
+	api: ToolExecutionApi,
+	context: Context,
+): Promise<VerdictOf> {
+	const milestone = current(project)!;
+	for (let attempt = 1; ; attempt++) {
+		const name = `${milestone.id} ${gate} ${run}.${attempt}`;
+		const args = {
+			name,
+			task: gateTask(project, milestone, gate),
+			tools: REVIEW_TOOLS,
+			once: true,
+			schema: replySchema(gate) as JsonObject,
+		};
+		const done = await api.executeTool(SPAWN, args, context, { key: `${gate}-${attempt}` });
+		if (!done.diagnostics.some(({ code }) => code === "interrupted")) {
+			const error = done.isError ? done.diagnostics.map(({ message }) => message).join(" ") : undefined;
+			const answer = done.structuredOutput as { result?: unknown; error?: unknown } | undefined;
+			return judge(project, gate, answer ?? (error === undefined ? undefined : { error }));
+		}
+		await api.executeTool(STOP, { name, archive: true }, context, { key: `${gate}-${attempt}-stop` });
+	}
+}
