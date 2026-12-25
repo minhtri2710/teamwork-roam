@@ -321,7 +321,10 @@ async function review(project: Project, run: number, api: ToolExecutionApi, cont
 	return verdicts;
 }
 
-/** One gate: a fresh subagent's reply. One a restart cut off is stopped and started again under another name. */
+/**
+ * One gate: a fresh subagent's reply. One a restart cut off, or an update that words its task anew, is stopped and
+ * started again under another name.
+ */
 async function reviewed(
 	project: Project,
 	gate: Gate,
@@ -339,8 +342,12 @@ async function reviewed(
 			once: true,
 			schema: replySchema(gate) as JsonObject,
 		};
-		const done = await api.executeTool(SPAWN, args, context, { key: `${gate}-${attempt}` });
-		if (!done.diagnostics.some(({ code }) => code === "interrupted")) {
+		const done = await api.executeTool(SPAWN, args, context, { key: `${gate}-${attempt}` }).catch((error) => {
+			// Durable tells it by its words alone.
+			if (String(error).includes("already made with another tool or other arguments")) return undefined;
+			throw error;
+		});
+		if (done !== undefined && !done.diagnostics.some(({ code }) => code === "interrupted")) {
 			const error = done.isError ? done.diagnostics.map(({ message }) => message).join(" ") : undefined;
 			const answer = done.structuredOutput as { result?: unknown; error?: unknown } | undefined;
 			return judge(project, gate, answer ?? (error === undefined ? undefined : { error }));

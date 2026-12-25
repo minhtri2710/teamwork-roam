@@ -1,7 +1,7 @@
 // The worker's part in a real session worker: the prompt section, the ownership gate, who may call what, and a review
 // that a restart cuts off.
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { cp, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, it } from "node:test";
@@ -40,25 +40,30 @@ const SPAWN = "tools.pi__subagents__tools__spawn";
 const BUILT_IN = ["subagents", "environments", "tools"].map(builtInPlugin);
 
 let folder: string;
+/** The plugin as it runs: a copy, which a test may update. */
+let plugin: string;
 let server: TestServer;
 let owner: PagePerson;
 let h: TestHarness;
 
 before(async () => {
 	folder = await mkdtemp(join(tmpdir(), "teamwork-worker-"));
-	server = await testServer({ plugins: [ROOT, TEST_MODEL_PROVIDER] }, context);
+	plugin = await realpath(await mkdtemp(join(tmpdir(), "teamwork-plugin-")));
+	await cp(ROOT, plugin, { recursive: true, filter: (path) => !/\/(node_modules|\.git|test)$/.test(path) });
+	await symlink(join(ROOT, "node_modules"), join(plugin, "node_modules"));
+	server = await testServer({ plugins: [plugin, TEST_MODEL_PROVIDER] }, context);
 	owner = await machineOwner(server, context);
 	const machine = await server.host.root(async (ctx) => {
 		const one = await ctx.get(OneThing, { kind: ThisDevice.name });
 		return (await until(one.thing, (thing) => thing !== "", within("This device", ctx))) as MachineId;
 	}, context);
 	const location = { machine, folder: ids.folder(folder) };
-	h = await testHarness(server, { plugins: [ROOT, ...BUILT_IN], settings: "agent thing", location }, context);
+	h = await testHarness(server, { plugins: [plugin, ...BUILT_IN], settings: "agent thing", location }, context);
 });
 after(async () => {
 	await h?.close(context);
 	await server?.close(context);
-	await rm(folder, { recursive: true, force: true });
+	for (const made of [folder, plugin]) await rm(made, { recursive: true, force: true });
 });
 
 type Step = (request: { messages: readonly Message[] }, options?: { signal?: AbortSignal }) => unknown;
@@ -259,4 +264,25 @@ it("finishes a review that a restart cut off, as the same round", async () => {
 		done.milestones[0]!.rounds[0]!.verdicts.map(({ gate, summary }) => [gate, summary]),
 		["critic", "challenger", "auditor", "success-auditor"].map((gate) => [gate, "checked"]),
 	);
+});
+
+it("finishes a review that an update cut off, though its reviewers are told something else now", async () => {
+	const project = await running("Updated");
+	let reviewers = 0;
+	const code = `return await ${T}submit({ project: "${project}", evidence: "ran it" })`;
+	script(code, (_request, options) => {
+		reviewers++;
+		return new Promise((_, reject) => options?.signal?.addEventListener("abort", () => reject(new Error("cut off"))));
+	}).catch(() => {});
+	while (reviewers < 3) await new Promise((resolve) => setTimeout(resolve, 20));
+	const gates = join(plugin, "src/gates.ts");
+	const text = await readFile(gates, "utf8");
+	await writeFile(gates, text.replace("You did not do this work.", "Others did this work."));
+	await server.apply(context);
+	answersWith(({ messages }) =>
+		gateOf(messages) === undefined ? fauxAssistantMessage("ok") : verdict(true, "checked"),
+	);
+	await h.restart(context);
+	const done = await reaches(project, ({ open }) => open === null);
+	assert.deepEqual([done.status, done.milestones[0]!.rounds.length], ["done", 1]);
 });
