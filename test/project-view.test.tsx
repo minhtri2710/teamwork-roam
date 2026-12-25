@@ -34,8 +34,9 @@ const BLOCKED: Project = {
 			goal: "It greets",
 			requirements: ["R1"],
 			done: false,
-			allowed: 3,
+			allowed: 4,
 			rounds: [
+				{ run: 0, evidence: "x", passed: false, verdicts: [] },
 				{
 					run: 1,
 					evidence: "x",
@@ -131,6 +132,7 @@ it("shows why a project is blocked, each gate's verdict and the workers, and off
 	await opened(BLOCKED, ["read", "decide"]);
 	await page.screen.findByText("M1 did not pass");
 	await page.screen.findByText("critic: fail. It is rude");
+	await page.screen.findByText("Cut short, without verdicts.");
 	await page.screen.findByText("ann: src/a");
 	assert.deepEqual(steps(), ["resume", "stop"]);
 	assert.deepEqual(page.errors, []);

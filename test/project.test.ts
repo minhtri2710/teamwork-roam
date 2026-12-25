@@ -114,7 +114,40 @@ it("counts a submission once, and not one that a stop or another submission repl
 	assert.throws(() => steps.closeRound(project, 502, OBJECTION), /no longer counts/);
 	steps.stop(project);
 	assert.throws(() => steps.closeRound(project, 503, OBJECTION), /no longer counts/);
-	assert.equal(project.milestones[0]?.rounds.length, 1);
+	assert.deepEqual(
+		project.milestones[0]?.rounds.map(({ run, verdicts }) => [run, verdicts.length]),
+		[
+			[501, 3],
+			[502, 0],
+			[503, 0],
+		],
+	);
+});
+
+it("refuses a submission that a stop, a halt or another one cut short for good, at no cost in rounds", () => {
+	const project = running();
+	const refused = (run: number) => {
+		assert.throws(() => steps.openRound(project, run, "x"), /no longer counts/);
+		assert.throws(() => steps.closeRound(project, run, OBJECTION), /no longer counts/);
+	};
+	steps.openRound(project, 701, "x");
+	steps.openRound(project, 702, "x");
+	steps.stop(project);
+	steps.resume(project, "Plan it anew");
+	for (const run of [701, 702]) refused(run);
+	steps.plan(project, [FIRST, SECOND]);
+	for (const run of [701, 702]) refused(run);
+	steps.openRound(project, 703, "x");
+	steps.halt(project, "blocked", "Needs a key");
+	steps.resume(project, "");
+	refused(703);
+	steps.openRound(project, 704, "x");
+	round(project, OBJECTION);
+	refused(704);
+	round(project, OBJECTION);
+	assert.equal(project.status, "running");
+	round(project, OBJECTION);
+	assert.deepEqual([project.status, project.reason], ["blocked", "M1 did not pass its gates in 3 rounds."]);
 });
 
 it("forgets a submission that ended without verdicts, but no other", () => {

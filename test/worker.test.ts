@@ -119,6 +119,7 @@ function decide(project: ProjectId, step: (it: Decider, ctx: Ctx<PiRoamPrincipal
 type Decider = {
 	approve(args: { revision: number }, ctx: Ctx<PiRoamPrincipal>): Promise<null>;
 	stop(args: { note: string }, ctx: Ctx<PiRoamPrincipal>): Promise<null>;
+	resume(args: { note: string }, ctx: Ctx<PiRoamPrincipal>): Promise<null>;
 };
 
 const reaches = (project: ProjectId, wanted: (now: Project) => boolean) =>
@@ -199,6 +200,43 @@ it("leaves no milestone in review when its submission is stopped", async () => {
 	const left = await reaches(project, ({ open }) => open === null);
 	assert.deepEqual([left.status, left.milestones[0]!.rounds], ["running", []]);
 	await decide(project, (it, ctx) => it.stop({ note: "" }, ctx));
+});
+
+it("lets no submission from before a stop go on after a resume, nor its verdicts count", async () => {
+	const project = await running("Resumed");
+	const submit = (evidence: string) => `return await ${T}submit({ project: "${project}", evidence: "${evidence}" })`;
+	const seen: string[] = [];
+	script(submit("before"), ({ messages }, options) => {
+		const gate = gateOf(messages) ?? "none";
+		seen.push(gate);
+		if (gate !== "auditor") return verdict(true, "before the stop");
+		return new Promise((_, reject) => options?.signal?.addEventListener("abort", () => reject(new Error("cut off"))));
+	}).catch(() => {});
+	while (seen.length < 3) await new Promise((resolve) => setTimeout(resolve, 20));
+	// The two verdicts are in.
+	await new Promise((resolve) => setTimeout(resolve, 1000));
+	await decide(project, (it, ctx) => it.stop({ note: "" }, ctx));
+	await decide(project, (it, ctx) => it.resume({ note: "" }, ctx));
+	const again: string[] = [];
+	const pass: Step = ({ messages }) => {
+		const gate = gateOf(messages);
+		if (gate === undefined) return fauxAssistantMessage("ok");
+		again.push(gate);
+		return verdict(true, "after the resume");
+	};
+	answersWith(pass);
+	await h.restart(context);
+	await h.harness(context);
+	await new Promise((resolve) => setTimeout(resolve, 3000));
+	const left = await reaches(project, () => true);
+	assert.deepEqual([left.status, left.open, left.milestones[0]!.done], ["running", null, false]);
+
+	again.length = 0;
+	assert.match(await script(submit("after"), pass), /"passed":\s*true/);
+	const done = await reaches(project, ({ status }) => status === "done");
+	assert.deepEqual(again.toSorted(), ["auditor", "challenger", "critic", "success-auditor"]);
+	const said = done.milestones[0]!.rounds.flatMap(({ verdicts }) => verdicts.map(({ summary }) => summary));
+	assert.deepEqual([...new Set(said)], ["after the resume"]);
 });
 
 it("finishes a review that a restart cut off, as the same round", async () => {

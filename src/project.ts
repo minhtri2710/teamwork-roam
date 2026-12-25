@@ -28,6 +28,7 @@ export const Milestones = arr(MilestoneDraft, { min: 1, max: MILESTONES_MAX });
 export const Verdict = obj({ gate: Gate, pass: bool(), summary: str({ max: 4_000 }) });
 export type Verdict = Static<typeof Verdict>;
 
+/** One without verdicts was cut short, by a stop or another submission: it stays so its call can't go on later. */
 const Round = obj({ run: int(), evidence: Evidence, passed: bool(), verdicts: arr(Verdict) });
 
 const Milestone = obj({
@@ -126,7 +127,8 @@ function sameRevision(project: Project, revision: number): void {
 
 export function plan(project: Project, drafts: readonly MilestoneDraft[]): void {
 	only(project, "a plan", "running");
-	if (project.open !== null || project.milestones.some(({ rounds }) => rounds.length > 0))
+	const cut = project.milestones.flatMap(({ rounds }) => rounds);
+	if (project.open !== null || cut.some(({ verdicts }) => verdicts.length > 0))
 		throw refuse("the plan is fixed once a milestone was submitted");
 	const known = project.request.requirements.map(({ id }) => id);
 	const covered = drafts.flatMap(({ requirements }) => requirements);
@@ -138,8 +140,8 @@ export function plan(project: Project, drafts: readonly MilestoneDraft[]): void 
 		...draft,
 		id: `M${index + 1}`,
 		done: false,
-		allowed: ROUNDS,
-		rounds: [],
+		allowed: index === 0 ? ROUNDS + cut.length : ROUNDS,
+		rounds: index === 0 ? cut : [],
 	}));
 }
 
@@ -154,7 +156,7 @@ export function requiredGates(project: Project): Gate[] {
 	return isLast(project) ? [...gates, FINAL_GATE] : gates;
 }
 
-/** The closed round submission `run` made, if any. */
+/** The round submission `run` made, if any. */
 export function roundOf(project: Project, run: number) {
 	for (const milestone of project.milestones) {
 		const round = milestone.rounds.find((one) => one.run === run);
@@ -163,11 +165,31 @@ export function roundOf(project: Project, run: number) {
 	return undefined;
 }
 
-/** Opens a gate round. The same call again (a restart) finds its own; another call replaces one that was cut off. */
+const gone = () => refuse("this submission no longer counts: the project was stopped, or submitted again");
+
+/** Whether submission `run` has its verdicts; refused when it was cut short. */
+function closed(project: Project, run: number): boolean {
+	const found = roundOf(project, run);
+	if (found?.round.verdicts.length === 0) throw gone();
+	return found !== undefined;
+}
+
+/** Cuts the open submission short, if any: its round costs none of those allowed. */
+function cutShort(project: Project): void {
+	const milestone = current(project);
+	if (project.open !== null && milestone !== undefined) {
+		milestone.rounds.push({ ...project.open, passed: false, verdicts: [] });
+		milestone.allowed += 1;
+	}
+	project.open = null;
+}
+
+/** Opens a gate round. The same call again (a restart) finds its own; another call replaces it. */
 export function openRound(project: Project, run: number, evidence: string): void {
-	if (roundOf(project, run) !== undefined) return;
+	if (closed(project, run)) return;
 	only(project, "a submission", "running");
 	if (current(project) === undefined) throw refuse("write the plan before you submit");
+	if (project.open?.run !== run) cutShort(project);
 	project.open = { run, evidence };
 }
 
@@ -178,10 +200,9 @@ export function dropRound(project: Project, run: number): void {
 
 /** Closes a round with its verdicts: the only way a milestone gets done. A required gate without a verdict fails. */
 export function closeRound(project: Project, run: number, verdicts: readonly Verdict[]): void {
-	if (roundOf(project, run) !== undefined) return;
+	if (closed(project, run)) return;
 	const milestone = current(project);
-	if (project.open?.run !== run || milestone === undefined)
-		throw refuse("this submission no longer counts: the project was stopped, or submitted again");
+	if (project.open?.run !== run || milestone === undefined) throw gone();
 	const settled: Verdict[] = [];
 	for (const gate of requiredGates(project)) {
 		// The Success Auditor runs only once the milestone's own gates passed.
@@ -197,7 +218,7 @@ export function closeRound(project: Project, run: number, verdicts: readonly Ver
 		if (current(project) === undefined) project.status = "done";
 	} else if (milestone.rounds.length >= milestone.allowed) {
 		project.status = "blocked";
-		project.reason = `${milestone.id} did not pass its gates in ${milestone.rounds.length} rounds.`;
+		project.reason = `${milestone.id} did not pass its gates in ${milestone.rounds.filter((one) => one.verdicts.length > 0).length} rounds.`;
 	}
 }
 
@@ -206,14 +227,14 @@ export function halt(project: Project, status: "blocked" | "failed", reason: str
 	only(project, "this", "running");
 	project.status = status;
 	project.reason = reason;
-	project.open = null;
+	cutShort(project);
 }
 
 export function stop(project: Project): void {
 	only(project, "a stop", "running", "blocked");
 	project.status = "stopped";
 	project.reason = null;
-	project.open = null;
+	cutShort(project);
 }
 
 /** Goes on where it stopped: done milestones stay, the current one gets `ROUNDS` more. */

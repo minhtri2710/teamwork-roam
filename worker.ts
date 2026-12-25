@@ -160,7 +160,7 @@ const GUIDE = [
 /** Where a project stands, for the prompt. */
 function standing(thing: string, name: string, project: Project): string {
 	const milestone = current(project);
-	const last = milestone?.rounds.at(-1);
+	const last = milestone?.rounds.findLast(({ verdicts }) => verdicts.length > 0);
 	const state = {
 		project: thing,
 		name,

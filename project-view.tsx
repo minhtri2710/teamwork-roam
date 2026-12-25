@@ -76,6 +76,7 @@ function Milestones({ project }: { readonly project: Project }) {
 						{milestone.rounds.map((round, index) => (
 							<Stack gap="xSmall" key={round.run}>
 								<Text>{t("round", index + 1, milestone.allowed)}</Text>
+								{round.verdicts.length === 0 ? <Text>{t("noVerdicts")}</Text> : null}
 								{round.verdicts.map(({ gate, pass, summary }) => (
 									<Text key={gate}>{`${gate}: ${pass ? t("pass") : t("fail")}. ${summary}`}</Text>
 								))}

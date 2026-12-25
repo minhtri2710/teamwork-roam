@@ -8,6 +8,8 @@
 - Fixed: a decision the session's agent could not be told of stayed saved, so the project ran without anyone working on
   it. It is taken back now, and the person can decide again. Closing the page meanwhile takes nothing back.
 - Fixed: a submission that was stopped left its milestone in review for good, and its plan fixed.
+- Fixed: after a stop and a resume, a restart let a submission from before the stop go on, with its verdicts. The agent
+  submits again now; the project shows the old one as cut short.
 - Fixed: `edit` and `write` let an owner into paths another owns through a link or in another project, let everyone
   into owned paths that can't be resolved, and refused a subagent the paths it owns in a second project.
 - Fixed: ruling out one shortcut made reviewers fail the work for others the person allowed.

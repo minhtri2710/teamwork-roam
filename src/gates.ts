@@ -87,7 +87,7 @@ const FINAL_CHECK =
 /** Everything a gate's reviewer is told: it starts with this alone. */
 export function gateTask(project: Project, milestone: Milestone, gate: Gate): string {
 	const { request } = project;
-	const before = milestone.rounds.at(-1);
+	const before = milestone.rounds.findLast(({ verdicts }) => verdicts.length > 0);
 	const task = {
 		request: { objective: request.objective, requirements: request.requirements },
 		milestone: {

@@ -26,6 +26,7 @@ export const messages = teamworkPlugin.messages({
 		milestoneNext: "waiting",
 		covers: (ids: string) => `Covers ${ids}`,
 		round: (number: number, of: number) => `Round ${number} of ${of}`,
+		noVerdicts: "Cut short, without verdicts.",
 		pass: "pass",
 		fail: "fail",
 		workers: "Workers",
