@@ -45,3 +45,19 @@ it("keeps everyone else out of owned paths only", async () => {
 	assert.match((await refused("carl", "src/B.ts")) ?? "", /belongs to ben/);
 	assert.equal(await refused(undefined, "README.md"), undefined);
 });
+
+it("lets a name own paths in two projects, and nobody what another owns by another way", async () => {
+	const two = [...WORKERS, { name: "ann", paths: ["docs"] }];
+	assert.equal(await refusal(two, "ann", "src/a/x.ts", env, context), undefined);
+	assert.equal(await refusal(two, "ann", "docs/x.md", env, context), undefined);
+	const inside = [...WORKERS, { name: "carl", paths: ["src"] }];
+	assert.match((await refusal(inside, "carl", "src/b.ts", env, context)) ?? "", /belongs to ben/);
+	await symlink(join(folder, "src/a"), join(folder, "alias"));
+	const alias = [...WORKERS, { name: "dora", paths: ["alias"] }];
+	assert.match((await refusal(alias, "dora", "alias/x.ts", env, context)) ?? "", /belongs to ann/);
+});
+
+it("refuses a write while it can't tell where another's paths lead", async () => {
+	const lost = [{ name: "ben", paths: ["src/a/dangling.ts"] }];
+	assert.match((await refusal(lost, undefined, "nowhere", env, context)) ?? "", /can't tell where ben's/);
+});

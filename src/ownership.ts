@@ -14,20 +14,22 @@ export async function refusal(
 ): Promise<string | undefined> {
 	const target = await realPath(env, path, context);
 	if (target === undefined) return `teamwork: can't tell where ${path} leads, so whose it is`;
-	const inside = async ({ paths }: Worker) => {
-		for (const owned of paths) {
-			const real = await realPath(env, owned, context);
-			if (real === undefined) continue;
-			if (`${folded(target)}/`.startsWith(`${folded(real)}/`)) return true;
-		}
-		return false;
+	const leadsTo = async (owned: string) => {
+		const real = await realPath(env, owned, context);
+		return real === undefined ? undefined : `${folded(target)}/`.startsWith(`${folded(real)}/`);
 	};
-	const own = workers.find(({ name }) => name === caller);
-	if (own !== undefined)
-		return (await inside(own))
-			? undefined
-			: `teamwork: ${path} is outside the paths you own (${own.paths.join(", ")}). Report what else needs changing.`;
-	for (const worker of workers) if (await inside(worker)) return `teamwork: ${path} belongs to ${worker.name}`;
+	// One name may own paths in several projects.
+	const own = workers.filter(({ name }) => name === caller).flatMap(({ paths }) => paths);
+	if (own.length > 0 && !(await Promise.all(own.map(leadsTo))).includes(true))
+		return `teamwork: ${path} is outside the paths you own (${own.join(", ")}). Report what else needs changing.`;
+	for (const { name, paths } of workers) {
+		if (name === caller) continue;
+		for (const owned of paths) {
+			const leads = await leadsTo(owned);
+			if (leads === undefined) return `teamwork: can't tell where ${name}'s ${owned} leads, so whose ${path} is`;
+			if (leads) return `teamwork: ${path} belongs to ${name}`;
+		}
+	}
 	return undefined;
 }
 
