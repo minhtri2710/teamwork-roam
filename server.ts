@@ -34,6 +34,7 @@ const State = teamworkPlugin.thingValue(ProjectKind, "state", {
 
 export default defineFacet((host) => {
 	thingServer(host, ProjectKind, {
+		accepts: { 1: {} },
 		values: [State],
 		implement: ({ thing, workspace, caller, self }) => {
 			const state = State.at(self, thing);
@@ -95,6 +96,7 @@ export default defineFacet((host) => {
 				halt: ({ status, reason }, ctx) => agentStep((project) => steps.halt(project, status, reason), ctx),
 				openRound: ({ run, evidence }, ctx) => change((project) => steps.openRound(project, run, evidence), ctx),
 				closeRound: ({ run, verdicts }, ctx) => change((project) => steps.closeRound(project, run, verdicts), ctx),
+				dropRound: ({ run }, ctx) => agentStep((project) => steps.dropRound(project, run), ctx),
 				approve: ({ revision }, ctx) =>
 					decide((project) => steps.approve(project, revision), "I approve the request. Start.", ctx),
 				sendBack: ({ revision, note }, ctx) => {

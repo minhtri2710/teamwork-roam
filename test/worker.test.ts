@@ -15,12 +15,14 @@ import {
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
 import { type MachineId, ThisDevice } from "@earendil-works/pi-roam/v1/environments";
+import { conversationId } from "@earendil-works/pi-roam/v1/harness";
 import { OneThing, Things } from "@earendil-works/pi-roam/v1/server";
 import {
 	builtInPlugin,
 	ids,
 	owner as machineOwner,
 	type PagePerson,
+	ROOT_CONVERSATION,
 	TEST_MODEL_PROVIDER,
 	type TestHarness,
 	type TestServer,
@@ -181,6 +183,22 @@ it("neither guides nor guards a session for a project that lives above it", asyn
 	const said = await script('return await tools.write({ path: "above/x.txt", content: "main" })');
 	assert.doesNotMatch(said, /belongs to ann/);
 	assert.equal(h.sections().get("teamwork") ?? "", "");
+});
+
+it("leaves no milestone in review when its submission is stopped", async () => {
+	const project = await running("Aborted");
+	let reviewers = 0;
+	script(`return await ${T}submit({ project: "${project}", evidence: "ran it" })`, (_request, options) => {
+		reviewers++;
+		return new Promise((_, reject) => options?.signal?.addEventListener("abort", () => reject(new Error("cut off"))));
+	}).catch(() => {});
+	while (reviewers < 3) await new Promise((resolve) => setTimeout(resolve, 20));
+	assert.notEqual((await reaches(project, () => true)).open, null);
+	const main = await (await h.harness(context)).durable.conversation(conversationId(ROOT_CONVERSATION), context);
+	await main!.abort(context);
+	const left = await reaches(project, ({ open }) => open === null);
+	assert.deepEqual([left.status, left.milestones[0]!.rounds], ["running", []]);
+	await decide(project, (it, ctx) => it.stop({ note: "" }, ctx));
 });
 
 it("finishes a review that a restart cut off, as the same round", async () => {

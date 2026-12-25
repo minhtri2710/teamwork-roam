@@ -1,5 +1,17 @@
 // The project kind: a request a person approves, then milestones whose gates the agents' tools enforce.
-import { arr, editor, type IdOf, int, method, obj, oneOf, participant, str, viewer } from "@earendil-works/pi-roam/v1";
+import {
+	arr,
+	editor,
+	type IdOf,
+	int,
+	method,
+	nul,
+	obj,
+	oneOf,
+	participant,
+	str,
+	viewer,
+} from "@earendil-works/pi-roam/v1";
 import { messages } from "./messages.ts";
 import { teamworkPlugin } from "./plugin.ts";
 import { Evidence, Milestones, Project, Request, Verdict, Worker } from "./src/project.ts";
@@ -12,7 +24,7 @@ export const HALT = { status: oneOf("blocked", "failed"), reason: str({ min: 1, 
 
 export const ProjectView = teamworkPlugin.view("project");
 
-export const ProjectKind = teamworkPlugin.thing("project", {
+const ProjectKindV1 = teamworkPlugin.thing("project", {
 	version: 1,
 	make: { atLeast: editor },
 	state: { project: Project },
@@ -45,6 +57,13 @@ export const ProjectKind = teamworkPlugin.thing("project", {
 	},
 	input: Request,
 });
+
+/** Version 2: `dropRound`, for a submission that ended without its verdicts. */
+export const ProjectKind = ProjectKindV1.evolve((e) =>
+	e.addMethod("dropRound", obj({ run: int() }), nul()).changeTick("work", {
+		gives: ["read", "revise", "plan", "own", "halt", "openRound", "closeRound", "dropRound"],
+	}),
+);
 
 export type ProjectId = IdOf<typeof ProjectKind>;
 export const ProjectId = str<ProjectId>();

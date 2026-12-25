@@ -76,6 +76,7 @@ async function opened(project: Project, ticks: ("read" | "decide")[]) {
 					halt: refuse,
 					openRound: refuse,
 					closeRound: refuse,
+					dropRound: refuse,
 					approve: async () => {
 						value.set({ ...value.value, status: "running" });
 						return null;

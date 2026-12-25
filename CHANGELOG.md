@@ -7,6 +7,7 @@
   whichever session it was opened from. A project belongs to the session it lives in alone.
 - Fixed: a decision the session's agent could not be told of stayed saved, so the project ran without anyone working on
   it. It is taken back now, and the person can decide again.
+- Fixed: a submission that was stopped left its milestone in review for good, and its plan fixed.
 
 ## [0.1.0]
 

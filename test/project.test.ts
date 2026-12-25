@@ -117,6 +117,16 @@ it("counts a submission once, and not one that a stop or another submission repl
 	assert.equal(project.milestones[0]?.rounds.length, 1);
 });
 
+it("forgets a submission that ended without verdicts, but no other", () => {
+	const project = running();
+	steps.openRound(project, 601, "x");
+	steps.dropRound(project, 600);
+	assert.equal(project.open?.run, 601);
+	steps.dropRound(project, 601);
+	assert.equal(project.open, null);
+	steps.plan(project, [FIRST, SECOND]);
+});
+
 it("halts and resumes from blocked, failed and stopped only", () => {
 	for (const status of ["blocked", "failed"] as const) {
 		const project = running();

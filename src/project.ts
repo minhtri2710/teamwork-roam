@@ -171,6 +171,11 @@ export function openRound(project: Project, run: number, evidence: string): void
 	project.open = { run, evidence };
 }
 
+/** Forgets submission `run` when its call ended without verdicts; opened again, the same call goes on. */
+export function dropRound(project: Project, run: number): void {
+	if (project.open?.run === run) project.open = null;
+}
+
 /** Closes a round with its verdicts: the only way a milestone gets done. A required gate without a verdict fails. */
 export function closeRound(project: Project, run: number, verdicts: readonly Verdict[]): void {
 	if (roundOf(project, run) !== undefined) return;

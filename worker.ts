@@ -110,6 +110,19 @@ export default defineFacet((host, self) => {
 							const block = await refusal(workers, name, path, env, context);
 							return block === undefined ? undefined : { block };
 						},
+						// A submission that was stopped or cut off for good: nothing reviews it now.
+						afterTool: async (call, result, api, context) => {
+							const { project } = call.arguments;
+							if (call.name !== tool("submit") || !result.isError || typeof project !== "string")
+								return undefined;
+							const run = Number(api.taskId);
+							if (projects().find(({ thing }) => thing === project)?.project.open?.run === run)
+								await chord(
+									async (ctx) => (await working(project as ProjectId, ctx)).dropRound({ run }, ctx),
+									context,
+								);
+							return undefined;
+						},
 					}),
 				],
 			};
