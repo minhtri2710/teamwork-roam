@@ -9,7 +9,7 @@ A port of [pi-teamwork](https://github.com/minhtri2710/pi-teamwork), a Pi CLI ex
 
 1. In a session, ask for it: "Run this as a teamwork project: ...". The agent agrees on the goal with you, then opens a
    **project** beside the conversation: an objective, and requirements, each with how it is checked.
-2. Read it and choose **Approve**, or write a note and choose **Send back**. No work starts before you approve, and no
+2. Read it and choose **Approve**, with a note if you like, or write what to change and choose **Send back**. No work starts before you approve, and no
    agent can approve.
 3. The agent plans milestones and works on them, with subagents where that helps. For each milestone it submits
    evidence, and the plugin starts the reviewers itself:
