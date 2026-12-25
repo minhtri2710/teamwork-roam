@@ -7,6 +7,7 @@ import {
 	forbidden,
 	type Host,
 	invalid,
+	isChordError,
 	type PiRoamPrincipal,
 	sessionOf,
 	until,
@@ -71,11 +72,17 @@ export default defineFacet((host) => {
 					step(project);
 				}, ctx);
 				const { host } = runtime.value;
+				const told = () =>
+					tell(host, workspace, `${thing}:${revision}`, `[teamwork project ${thing}] ${text}`, ctx.principal);
 				try {
-					await tell(host, workspace, `${thing}:${revision}`, `[teamwork project ${thing}] ${text}`, ctx);
+					await told().catch((error) => {
+						// A link that dropped can't tell whether it was heard. Sent again, a message that was is dropped as a repeat.
+						if (isChordError(error) && error.code === "unavailable") return told();
+						throw error;
+					});
 				} catch (error) {
-					// Taken back, so the person can decide again; not on `ctx`, whose end may be why. The revision goes on: it
-					// names what the agent is told.
+					// The agent heard nothing: taken back, so the person can decide again. The revision goes on: it names what
+					// the agent is told.
 					await host.root(
 						(root) =>
 							state.update(
@@ -147,9 +154,8 @@ async function tell(
 	workspace: WorkspaceId,
 	requestId: string,
 	text: string,
-	ctx: Ctx<PiRoamPrincipal>,
+	principal: PiRoamPrincipal | undefined,
 ): Promise<void> {
-	const { principal } = ctx;
 	if (principal?.kind !== "person") return;
 	const author = { kind: "person", person: principal.person, name: principal.name } as const;
 	await host.root(
@@ -158,6 +164,7 @@ async function tell(
 				{ text, author, requestId, whenBusy: "steer" },
 				root,
 			),
-		ctx,
+		// Not on the caller's context: one who leaves meanwhile can't tell whether it was heard.
+		BACKGROUND_CONTEXT,
 	);
 }

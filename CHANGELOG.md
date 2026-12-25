@@ -6,7 +6,7 @@
 - Fixed: a project that lives above a session guided and guarded every session below it, and a decision on it went to
   whichever session it was opened from. A project belongs to the session it lives in alone.
 - Fixed: a decision the session's agent could not be told of stayed saved, so the project ran without anyone working on
-  it. It is taken back now, and the person can decide again.
+  it. It is taken back now, and the person can decide again. Closing the page meanwhile takes nothing back.
 - Fixed: a submission that was stopped left its milestone in review for good, and its plan fixed.
 - Fixed: `edit` and `write` let an owner into paths another owns through a link or in another project, let everyone
   into owned paths that can't be resolved, and refused a subagent the paths it owns in a second project.
