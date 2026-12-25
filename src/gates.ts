@@ -18,16 +18,23 @@ export const GATES: Readonly<Record<(typeof KINDS)[number], readonly Gate[]>> = 
 const FABRICATION =
 	"fabricated output (results, logs or test outcomes the work did not produce) and facade implementations (code that " +
 	"looks complete but stubs, hardcodes or special-cases its way past the checks)";
-const OWN_CORE =
-	"no copying core logic from open source, no delegating core work to external tools, and no reading test source to " +
-	"reverse-engineer expected behavior";
+/** Each shortcut: the rule once it is ruled out, and what it is called while it is allowed. */
+const RULES: Readonly<Record<(typeof SHORTCUTS)[number], readonly [ruled: string, allowed: string]>> = {
+	libraries: ["the implementation is written from scratch with the language's standard library only", "libraries"],
+	"open-source-core": ["no copying core logic from open source", "open-source code"],
+	"external-tools": ["no delegating core work to external tools", "external tools"],
+	"read-tests": ["no reading test source to reverse-engineer expected behavior", "reading the test source"],
+};
 
 /** The rule the work is judged by, from the shortcuts the person ruled out. */
 export function integrityRule(ruledOut: Request["ruledOut"]): string {
-	if (ruledOut.includes("libraries"))
-		return `Benchmark: flag ${FABRICATION}. In addition, ${OWN_CORE}; and the implementation is written from scratch with the language's standard library only.`;
-	if (ruledOut.length > 0)
-		return `Demo: flag ${FABRICATION}. In addition, ${OWN_CORE}. Prebuilt libraries and frameworks are allowed.`;
+	if (ruledOut.length > 0) {
+		const level = ruledOut.includes("libraries") ? "Benchmark" : "Demo";
+		const rules = SHORTCUTS.filter((one) => ruledOut.includes(one)).map((one) => RULES[one][0]);
+		const allowed = SHORTCUTS.filter((one) => !ruledOut.includes(one)).map((one) => RULES[one][1]);
+		const rest = allowed.length === 0 ? "" : ` Allowed: ${allowed.join(", ")}.`;
+		return `${level}: flag ${FABRICATION}. In addition, ${rules.join("; ")}.${rest}`;
+	}
 	return `Development: flag only ${FABRICATION}. Libraries, open-source code, external tools and reading the test source are all allowed.`;
 }
 

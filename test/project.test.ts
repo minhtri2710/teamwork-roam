@@ -178,3 +178,12 @@ it("tells a reviewer the request, the evidence, the integrity rule and what fail
 	assert.match(integrityRule(["libraries"]), /^Benchmark/);
 	assert.match(integrityRule(["read-tests"]), /^Demo/);
 });
+
+it("holds the work only to the shortcuts the person ruled out", () => {
+	const [ruled, allowed] = integrityRule(["read-tests"]).split("Allowed: ");
+	assert.match(ruled!, /no reading test source/);
+	assert.doesNotMatch(ruled!, /open source|external tools|standard library/);
+	assert.equal(allowed, "libraries, open-source code, external tools.");
+	assert.doesNotMatch(integrityRule(["libraries"]), /no copying|no delegating|no reading/);
+	assert.doesNotMatch(integrityRule(["libraries", "open-source-core", "external-tools", "read-tests"]), /Allowed/);
+});

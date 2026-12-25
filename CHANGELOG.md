@@ -10,6 +10,7 @@
 - Fixed: a submission that was stopped left its milestone in review for good, and its plan fixed.
 - Fixed: `edit` and `write` let an owner into paths another owns through a link or in another project, let everyone
   into owned paths that can't be resolved, and refused a subagent the paths it owns in a second project.
+- Fixed: ruling out one shortcut made reviewers fail the work for others the person allowed.
 
 ## [0.1.0]
 
