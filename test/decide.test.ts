@@ -1,4 +1,4 @@
-// A person's decisions on a real server: which session hears of one.
+// A person's decisions on a real server: which session hears of one, and what is left when its agent could not be told.
 import assert from "node:assert/strict";
 import { after, before, it } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -7,7 +7,9 @@ import {
 	BACKGROUND_CONTEXT as context,
 	type PiRoamPrincipal,
 	type Reference,
+	until,
 	type WorkspaceId,
+	withCancel,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
 import { makeThing, makeWorkspace, Things } from "@earendil-works/pi-roam/v1/server";
@@ -17,6 +19,7 @@ import {
 	type PagePerson,
 	type TestServer,
 	testServer,
+	within,
 } from "@earendil-works/pi-roam/v1/testing";
 import { type ProjectId, ProjectKind } from "../contract.ts";
 import type { Request } from "../src/project.ts";
@@ -75,4 +78,21 @@ it("tells no session of a decision on a project that lives above it", async () =
 		/in no session/,
 	);
 	assert.equal(await asOwner(project, async (it) => it.project.value.status), "draft");
+});
+
+it("takes an approval back that its agent could not be told", async () => {
+	const project = await projectIn(session);
+	const person = withCancel(context);
+	const approving = asOwner(project, (it, ctx) => it.approve({ revision: 1 }, ctx), person.context);
+	approving.catch(() => {});
+	await asOwner(project, async (it, ctx) => {
+		// The session's worker starts first, so the agent hears of it a while after it was saved.
+		await until(it.project, ({ status }) => status === "running", within("the approval", ctx));
+		person.cancel();
+		await assert.rejects(approving);
+		const { revision, note } = await until(it.project, ({ status }) => status === "draft", within("the draft", ctx));
+		assert.equal(note, null);
+		assert.equal(await it.approve({ revision }, ctx), null);
+		assert.equal((await until(it.project, ({ status }) => status === "running", ctx)).milestones.length, 0);
+	});
 });

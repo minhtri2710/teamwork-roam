@@ -1,5 +1,6 @@
 // The project kind on the server: its state in one stored value, and a person's decisions told to the session's agent.
 import {
+	BACKGROUND_CONTEXT,
 	type Ctx,
 	callerKeyOf,
 	defineFacet,
@@ -63,14 +64,27 @@ export default defineFacet((host) => {
 						message: messages.message("noSession"),
 					});
 				await maySend(workspace, ctx);
-				const { revision } = await change(step, ctx);
-				await tell(
-					runtime.value.host,
-					workspace,
-					`${thing}:${revision}`,
-					`[teamwork project ${thing}] ${text}`,
-					ctx,
-				);
+				let before = steps.EMPTY;
+				const { revision } = await change((project) => {
+					before = JSON.parse(JSON.stringify(project));
+					step(project);
+				}, ctx);
+				const { host } = runtime.value;
+				try {
+					await tell(host, workspace, `${thing}:${revision}`, `[teamwork project ${thing}] ${text}`, ctx);
+				} catch (error) {
+					// Taken back, so the person can decide again; not on `ctx`, whose end may be why. The revision goes on: it
+					// names what the agent is told.
+					await host.root(
+						(root) =>
+							state.update(
+								(project) => (project.revision === revision ? { ...before, revision: revision + 1 } : project),
+								root,
+							),
+						BACKGROUND_CONTEXT,
+					);
+					throw error;
+				}
 				return null;
 			};
 			return {
