@@ -8,6 +8,7 @@ import {
 	nul,
 	obj,
 	oneOf,
+	opt,
 	participant,
 	str,
 	viewer,
@@ -58,11 +59,14 @@ const ProjectKindV1 = teamworkPlugin.thing("project", {
 	input: Request,
 });
 
-/** Version 2: `dropRound`, for a submission that ended without its verdicts. */
+/** Version 2: `dropRound`, for a submission that ended without its verdicts, and an approval's note. */
 export const ProjectKind = ProjectKindV1.evolve((e) =>
-	e.addMethod("dropRound", obj({ run: int() }), nul()).changeTick("work", {
-		gives: ["read", "revise", "plan", "own", "halt", "openRound", "closeRound", "dropRound"],
-	}),
+	e
+		.args("approve", obj({ revision: int(), note: opt(Note) }))
+		.addMethod("dropRound", obj({ run: int() }), nul())
+		.changeTick("work", {
+			gives: ["read", "revise", "plan", "own", "halt", "openRound", "closeRound", "dropRound"],
+		}),
 );
 
 export type ProjectId = IdOf<typeof ProjectKind>;

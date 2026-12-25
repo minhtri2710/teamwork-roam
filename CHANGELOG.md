@@ -11,6 +11,7 @@
 - Fixed: `edit` and `write` let an owner into paths another owns through a link or in another project, let everyone
   into owned paths that can't be resolved, and refused a subagent the paths it owns in a second project.
 - Fixed: ruling out one shortcut made reviewers fail the work for others the person allowed.
+- Fixed: a note typed before **Approve** was thrown away; the agent gets it now.
 
 ## [0.1.0]
 

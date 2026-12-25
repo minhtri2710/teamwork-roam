@@ -34,7 +34,7 @@ const State = teamworkPlugin.thingValue(ProjectKind, "state", {
 
 export default defineFacet((host) => {
 	thingServer(host, ProjectKind, {
-		accepts: { 1: {} },
+		accepts: { 1: { methods: { approve: { args: (old) => old } } } },
 		values: [State],
 		implement: ({ thing, workspace, caller, self }) => {
 			const state = State.at(self, thing);
@@ -97,8 +97,12 @@ export default defineFacet((host) => {
 				openRound: ({ run, evidence }, ctx) => change((project) => steps.openRound(project, run, evidence), ctx),
 				closeRound: ({ run, verdicts }, ctx) => change((project) => steps.closeRound(project, run, verdicts), ctx),
 				dropRound: ({ run }, ctx) => agentStep((project) => steps.dropRound(project, run), ctx),
-				approve: ({ revision }, ctx) =>
-					decide((project) => steps.approve(project, revision), "I approve the request. Start.", ctx),
+				approve: ({ revision, note = "" }, ctx) =>
+					decide(
+						(project) => steps.approve(project, revision, note.trim()),
+						`I approve the request. Start. ${note}`.trim(),
+						ctx,
+					),
 				sendBack: ({ revision, note }, ctx) => {
 					if (note.trim() === "")
 						throw invalid("args", "teamwork: a note is needed", { message: messages.message("noteNeeded") });

@@ -106,11 +106,11 @@ export function revise(project: Project, request: Request): void {
 	project.note = null;
 }
 
-export function approve(project: Project, revision: number): void {
+export function approve(project: Project, revision: number, note = ""): void {
 	only(project, "an approval", "draft");
 	sameRevision(project, revision);
 	project.status = "running";
-	project.note = null;
+	project.note = note === "" ? null : note;
 }
 
 export function sendBack(project: Project, revision: number, note: string): void {

@@ -117,6 +117,16 @@ it("sends a draft back with the person's note, and approves the revision they re
 	assert.deepEqual(page.errors, []);
 });
 
+it("sends the note typed with an approval along", async () => {
+	await opened(DRAFT, ["read", "decide"]);
+	await page.screen.findByText("A polite greeter");
+	await page.user.type(page.screen.getByLabelText("Note to the agent"), "Use French");
+	await page.user.click(page.screen.getByRole("button", { name: "Approve" }));
+	await waitFor(() => assert.deepEqual(steps(), ["stop"]));
+	const made = JSON.stringify(calls());
+	assert.ok(made.includes('["approve",{"revision":4,"note":"Use French"}]'), made);
+});
+
 it("shows why a project is blocked, each gate's verdict and the workers, and offers to resume it", async () => {
 	await opened(BLOCKED, ["read", "decide"]);
 	await page.screen.findByText("M1 did not pass");

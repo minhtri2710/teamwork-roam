@@ -1,4 +1,5 @@
-// A person's decisions on a real server: which session hears of one, and what is left when its agent could not be told.
+// A person's decisions on a real server: which session hears of one, what is left when its agent could not be told, and
+// what a note comes to.
 import assert from "node:assert/strict";
 import { after, before, it } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -95,4 +96,11 @@ it("takes an approval back that its agent could not be told", async () => {
 		assert.equal(await it.approve({ revision }, ctx), null);
 		assert.equal((await until(it.project, ({ status }) => status === "running", ctx)).milestones.length, 0);
 	});
+});
+
+it("keeps and tells the agent the note an approval came with", async () => {
+	const project = await projectIn(session);
+	await asOwner(project, (it, ctx) => it.approve({ revision: 1, note: "Use French" }, ctx));
+	const { status, note } = await asOwner(project, async (it) => it.project.value);
+	assert.deepEqual([status, note], ["running", "Use French"]);
 });

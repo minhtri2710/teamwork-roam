@@ -100,7 +100,7 @@ function Decision({ held }: Pick<Props, "held">) {
 		if ((await action.run(step))?.kind === "done") setNote("");
 	};
 	const steps = {
-		approve: () => run((ctx) => decide.approve({ revision }, ctx)),
+		approve: () => run((ctx) => decide.approve(note.trim() === "" ? { revision } : { revision, note }, ctx)),
 		sendBack: () => run((ctx) => decide.sendBack({ revision, note }, ctx)),
 		stop: () => run((ctx) => decide.stop({ note }, ctx)),
 		resume: () => run((ctx) => decide.resume({ note }, ctx)),
