@@ -11,10 +11,11 @@ import {
 	BACKGROUND_CONTEXT as context,
 	type PiRoamPrincipal,
 	until,
+	Workspace,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
 import { type MachineId, ThisDevice } from "@earendil-works/pi-roam/v1/environments";
-import { OneThing } from "@earendil-works/pi-roam/v1/server";
+import { OneThing, Things } from "@earendil-works/pi-roam/v1/server";
 import {
 	builtInPlugin,
 	ids,
@@ -167,6 +168,19 @@ it("keeps workers to the paths they own, also from a script", async () => {
 	assert.equal(await readFile(join(folder, "a/x.txt"), "utf8"), "ann");
 	await assert.rejects(readFile(join(folder, "b.txt")), /ENOENT/);
 	await decide(project, (it, ctx) => it.stop({ note: "" }, ctx));
+});
+
+it("neither guides nor guards a session for a project that lives above it", async () => {
+	const project = await running("Moved up");
+	await script(`await ${T}own({ project: "${project}", workers: [{ name: "ann", paths: ["above"] }] });`);
+	const pi = await server.host.root(async (ctx) => (await ctx.get(Things, {})).pi({}, ctx), context);
+	await asOwner(async (ctx) => {
+		const above = withTicks(await ctx.get(Workspace, { workspace: pi }), "move")!;
+		await above.moveThing({ thing: project, from: h.workspace }, ctx);
+	});
+	const said = await script('return await tools.write({ path: "above/x.txt", content: "main" })');
+	assert.doesNotMatch(said, /belongs to ann/);
+	assert.equal(h.sections().get("teamwork") ?? "", "");
 });
 
 it("finishes a review that a restart cut off, as the same round", async () => {

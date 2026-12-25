@@ -1,6 +1,7 @@
 // The project kind on the server: its state in one stored value, and a person's decisions told to the session's agent.
 import {
 	type Ctx,
+	callerKeyOf,
 	defineFacet,
 	forbidden,
 	type Host,
@@ -12,6 +13,7 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import {
 	callerKey,
+	Gives,
 	ServerRuntime,
 	SessionAccess,
 	thingServer,
@@ -32,9 +34,10 @@ const State = teamworkPlugin.thingValue(ProjectKind, "state", {
 export default defineFacet((host) => {
 	thingServer(host, ProjectKind, {
 		values: [State],
-		implement: ({ thing, workspace, self }) => {
+		implement: ({ thing, workspace, caller, self }) => {
 			const state = State.at(self, thing);
 			const runtime = self.registry(ServerRuntime);
+			const given = self.get(Gives, { workspace, callerKey: callerKeyOf(caller) }).answers;
 			const place = self.get(WorkspaceKindOf, { workspace }).kind;
 			/** Applies `step` in one transaction; answers the project as it left it. */
 			const change = async (step: (project: steps.Project) => void, ctx: Ctx<PiRoamPrincipal>) => {
@@ -53,7 +56,9 @@ export default defineFacet((host) => {
 			};
 			/** A person's decision: saved, then told to the session's main agent in their name. */
 			const decide = async (step: (project: steps.Project) => void, text: string, ctx: Ctx<PiRoamPrincipal>) => {
-				if ((await until(place, () => true, ctx)) !== SessionWorkspace.name)
+				// Living in the session itself, not coming down to it from above, where every session sees it.
+				const lives = (await until(given, () => true, ctx))[thing]?.depth === 0;
+				if (!lives || (await until(place, () => true, ctx)) !== SessionWorkspace.name)
 					throw invalid("args", "teamwork: the project is in no session", {
 						message: messages.message("noSession"),
 					});

@@ -69,7 +69,9 @@ export default defineFacet((host, self) => {
 		const harness = self.registry(SessionHarness);
 		thingHarness(self, ProjectKind, (things) => {
 			const projects = () =>
-				things.flatMap(({ thing, ref }) => {
+				things.flatMap(({ thing, depth, ref }) => {
+					// One from above is no project of this session: every session below would run it.
+					if (depth !== 0) return [];
 					const project = withTicks(ref, "read")?.project.value;
 					return project === undefined ? [] : [{ thing, name: ref.name.value, project }];
 				});
