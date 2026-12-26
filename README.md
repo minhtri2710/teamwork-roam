@@ -26,8 +26,8 @@ A port of [pi-teamwork](https://github.com/minhtri2710/pi-teamwork), a Pi CLI ex
 
 To put the reviewers on another model, ask for a level in the request: `easy`, `medium` or `hard`, as set in Beowulf's
 Utils plugin. You see it in the project before you approve, and the agent can't change it after. Its model is looked up
-at each submission. Without Utils, or when the level has no model the session may use, reviewers run on the session
-agent's model.
+at each submission. Without Utils, when it doesn't answer, or when the level has no model the session may use,
+reviewers run on the session agent's model, and the agent is told so.
 
 The project shows its status, milestones, each reviewer's verdict and who owns which paths. It survives a restart; a
 review that was cut off starts its unfinished reviewers again.

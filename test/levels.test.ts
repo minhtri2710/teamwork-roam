@@ -7,7 +7,7 @@ import { owner, within } from "@earendil-works/pi-roam/v1/testing";
 import { fauxAssistantMessage, fauxToolCall, type Message } from "@earendil-works/pi-roam/v1/worker";
 import { type ProjectId, ProjectKind } from "../contract.ts";
 import type { Level, Project } from "../src/project.ts";
-import { type LevelsSession, levelsSession } from "./levels-session.ts";
+import { FAULTS, type LevelsSession, levelsSession } from "./levels-session.ts";
 
 const T = "tools.beowulf__teamwork__project__";
 /** What a gate's reviewer answers on the model it was asked on. */
@@ -132,6 +132,25 @@ it("goes on with the same model when a restart cut the review off", async () => 
 		await session.close();
 	}
 });
+
+for (const fault of FAULTS)
+	it(`starts reviewers on the session's model when Utils's answer is: ${fault}, and says so`, async () => {
+		const session = await levelsSession("with Utils");
+		try {
+			await session.levels({ hard: fault });
+			const project = await running(session, "hard");
+			const seen = new Set<string>();
+			const said = await script(session, submit(project), (_gate, model) => {
+				seen.add(model);
+				return verdict(true);
+			});
+			assert.match(said, /"passed":\s*true/);
+			assert.match(said, /Level hard gave no model/);
+			assert.deepEqual([...seen], ["faux-1"]);
+		} finally {
+			await session.close();
+		}
+	});
 
 it("starts reviewers on the session's model without Utils", async () => {
 	const session = await levelsSession("without Utils");

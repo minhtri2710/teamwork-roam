@@ -35,7 +35,7 @@ import {
 import { HALT, ProjectId, ProjectKind, Workers } from "./contract.ts";
 import { teamworkPlugin } from "./plugin.ts";
 import { FINAL_GATE, type Gate, gateTask, judge, replySchema } from "./src/gates.ts";
-import { levelModel } from "./src/levels.ts";
+import { levelModel, unused } from "./src/levels.ts";
 import { refusal } from "./src/ownership.ts";
 import {
 	current,
@@ -292,12 +292,17 @@ function submit() {
 			verdicts: arr(Verdict),
 			status: str(),
 			roundsLeft: int(),
+			note: opt(str()),
 		}),
 		execute: async ({ project: id, evidence }, api, context) => {
 			const run = Number(api.taskId);
 			let project = await chord(async (ctx) => (await working(id, ctx)).openRound({ run, evidence }, ctx), context);
+			const { level } = project.request;
+			// The same after a restart, whose rerun finds its reviewers by what they were started with.
+			const model =
+				level && (await api.memo(teamworkPlugin.id("reviewers"), await levelModel(level, api, context), context));
 			if (roundOf(project, run) === undefined) {
-				const verdicts = await review(project, run, api, context);
+				const verdicts = await review(project, model ?? undefined, run, api, context);
 				project = await chord(async (ctx) => (await working(id, ctx)).closeRound({ run, verdicts }, ctx), context);
 			}
 			const { milestone, round } = roundOf(project, run)!;
@@ -307,6 +312,7 @@ function submit() {
 				verdicts: round.verdicts,
 				status: project.status,
 				roundsLeft: milestone.allowed - milestone.rounds.length,
+				...(level && model === null ? { note: unused(level, "the reviewers ran on your model") } : {}),
 			});
 		},
 	});
@@ -315,13 +321,15 @@ function submit() {
 type Context = Parameters<ToolExecutionApi["agent"]>[0];
 
 /** Runs the current milestone's gates at once, then the Success Auditor when they passed and it is due. */
-async function review(project: Project, run: number, api: ToolExecutionApi, context: Context): Promise<VerdictOf[]> {
-	const { level } = project.request;
-	// The same after a restart, whose rerun finds its reviewers by what they were started with.
-	const model =
-		level && (await api.memo(teamworkPlugin.id("reviewers"), await levelModel(level, api, context), context));
+async function review(
+	project: Project,
+	model: ModelChoice | undefined,
+	run: number,
+	api: ToolExecutionApi,
+	context: Context,
+): Promise<VerdictOf[]> {
 	const gates = requiredGates(project);
-	const check = (gate: Gate) => reviewed(project, gate, model ?? undefined, run, api, context);
+	const check = (gate: Gate) => reviewed(project, gate, model, run, api, context);
 	const verdicts = await Promise.all(gates.filter((gate) => gate !== FINAL_GATE).map(check));
 	if (gates.includes(FINAL_GATE) && verdicts.every(({ pass }) => pass)) verdicts.push(await check(FINAL_GATE));
 	return verdicts;
