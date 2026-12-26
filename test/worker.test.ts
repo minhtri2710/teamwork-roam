@@ -127,6 +127,11 @@ type Decider = {
 	resume(args: { note: string }, ctx: Ctx<PiRoamPrincipal>): Promise<null>;
 };
 
+type Worker = {
+	openRound(args: { run: number; evidence: string }, ctx: Ctx<PiRoamPrincipal>): Promise<unknown>;
+	dropRound(args: { run: number }, ctx: Ctx<PiRoamPrincipal>): Promise<unknown>;
+};
+
 const reaches = (project: ProjectId, wanted: (now: Project) => boolean) =>
 	asOwner(async (ctx) => {
 		const held = withTicks(await ctx.get(ProjectKind.contract, { workspace: h.workspace, thing: project }), "read")!;
@@ -203,7 +208,28 @@ it("leaves no milestone in review when its submission is stopped", async () => {
 	const main = await (await h.harness(context)).durable.conversation(conversationId(ROOT_CONVERSATION), context);
 	await main!.abort(context);
 	const left = await reaches(project, ({ open }) => open === null);
-	assert.deepEqual([left.status, left.milestones[0]!.rounds], ["running", []]);
+	const rounds = left.milestones[0]!.rounds.map(({ evidence, verdicts }) => [evidence, verdicts.length]);
+	assert.deepEqual([left.status, rounds], ["running", [["ran it", 0]]], "cut short, for good");
+	await decide(project, (it, ctx) => it.stop({ note: "" }, ctx));
+});
+
+it("opens no submission again that ended before a stop and a resume", async () => {
+	const project = await running("Ended");
+	const working = <A>(act: (it: Worker, ctx: Ctx<PiRoamPrincipal>) => Promise<A>) =>
+		h.host.root(async (ctx) => {
+			const held = await ctx.get(ProjectKind.contract, { workspace: h.workspace, thing: project });
+			return act(withTicks(held, "work")!, ctx);
+		}, context);
+	const old = { run: 900_001, evidence: "before" };
+	await working((it, ctx) => it.openRound(old, ctx));
+	await working((it, ctx) => it.dropRound({ run: old.run }, ctx));
+	await decide(project, (it, ctx) => it.stop({ note: "" }, ctx));
+	await decide(project, (it, ctx) => it.resume({ note: "" }, ctx));
+	await assert.rejects(
+		working((it, ctx) => it.openRound(old, ctx)),
+		/no longer counts/,
+	);
+	assert.equal((await reaches(project, () => true)).open, null);
 	await decide(project, (it, ctx) => it.stop({ note: "" }, ctx));
 });
 

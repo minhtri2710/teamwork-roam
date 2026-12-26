@@ -150,13 +150,16 @@ it("refuses a submission that a stop, a halt or another one cut short for good, 
 	assert.deepEqual([project.status, project.reason], ["blocked", "M1 did not pass its gates in 3 rounds."]);
 });
 
-it("forgets a submission that ended without verdicts, but no other", () => {
+it("cuts short a submission that ended without verdicts, but no other, and never opens it again", () => {
 	const project = running();
 	steps.openRound(project, 601, "x");
 	steps.dropRound(project, 600);
 	assert.equal(project.open?.run, 601);
 	steps.dropRound(project, 601);
 	assert.equal(project.open, null);
+	steps.stop(project);
+	steps.resume(project, "");
+	assert.throws(() => steps.openRound(project, 601, "x"), /no longer counts/);
 	steps.plan(project, [FIRST, SECOND]);
 });
 

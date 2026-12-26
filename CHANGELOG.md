@@ -14,6 +14,8 @@
 - Fixed: a submission that was stopped left its milestone in review for good, and its plan fixed.
 - Fixed: after a stop and a resume, a restart let a submission from before the stop go on, with its verdicts. The agent
   submits again now; the project shows the old one as cut short.
+- Fixed: a submission whose call had ended could open again after a stop, a resume and a restart, and pass the milestone
+  with its old evidence. It stays cut short now, at no cost in rounds.
 - Fixed: an update that changed what reviewers are told ended a review that was running. It goes on now.
 - Fixed: `edit` and `write` let an owner into paths another owns through a link or in another project, let everyone
   into owned paths that can't be resolved, and refused a subagent the paths it owns in a second project.

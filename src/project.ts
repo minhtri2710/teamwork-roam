@@ -35,7 +35,10 @@ export const Milestones = arr(MilestoneDraft, { min: 1, max: MILESTONES_MAX });
 export const Verdict = obj({ gate: Gate, pass: bool(), summary: str({ max: 4_000 }) });
 export type Verdict = Static<typeof Verdict>;
 
-/** One without verdicts was cut short, by a stop or another submission: it stays so its call can't go on later. */
+/**
+ * One without verdicts was cut short, by a stop, another submission or its call's end: it stays so its call can't go on
+ * later.
+ */
 const Round = obj({ run: int(), evidence: Evidence, passed: bool(), verdicts: arr(Verdict) });
 
 const Milestone = obj({
@@ -174,7 +177,7 @@ export function roundOf(project: Project, run: number) {
 	return undefined;
 }
 
-const gone = () => refuse("this submission no longer counts: the project was stopped, or submitted again");
+const gone = () => refuse("this submission no longer counts: it or the project was stopped, or submitted again");
 
 /** Whether submission `run` has its verdicts; refused when it was cut short. */
 function closed(project: Project, run: number): boolean {
@@ -202,9 +205,9 @@ export function openRound(project: Project, run: number, evidence: string): void
 	project.open = { run, evidence };
 }
 
-/** Forgets submission `run` when its call ended without verdicts; opened again, the same call goes on. */
+/** Cuts submission `run` short when its call ended without verdicts. */
 export function dropRound(project: Project, run: number): void {
-	if (project.open?.run === run) project.open = null;
+	if (project.open?.run === run) cutShort(project);
 }
 
 /** Closes a round with its verdicts: the only way a milestone gets done. A required gate without a verdict fails. */
