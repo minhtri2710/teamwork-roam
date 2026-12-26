@@ -1,5 +1,5 @@
 // A project and its state machine, ported from pi-teamwork: pure steps that change the project in place or refuse.
-import { arr, bool, int, invalid, nul, obj, oneOf, type Static, str, union } from "@earendil-works/pi-roam/v1";
+import { arr, bool, int, invalid, nul, obj, oneOf, opt, type Static, str, union } from "@earendil-works/pi-roam/v1";
 import { messages } from "../messages.ts";
 import { FINAL_GATE, GATES, Gate, KINDS, SHORTCUTS } from "./gates.ts";
 
@@ -13,12 +13,19 @@ export const Evidence = str({ min: 1, max: 20_000 });
 
 export const Requirement = obj({ id: str({ pattern: "^R[1-9][0-9]*$" }), text: Text, check: Text });
 
-export const Request = obj({
+export const Level = oneOf("easy", "medium", "hard");
+export type Level = Static<typeof Level>;
+
+const REQUEST = {
 	kind: oneOf(...KINDS),
 	objective: str({ max: 8_000 }),
 	requirements: arr(Requirement, { max: ITEMS_MAX }),
 	ruledOut: arr(oneOf(...SHORTCUTS), { max: SHORTCUTS.length }),
-});
+};
+/** A request up to the kind's version 2. */
+export const RequestV2 = obj(REQUEST);
+/** `level`: whose model the reviewers run on. In the request, so that the person approves it. */
+export const Request = obj({ ...REQUEST, level: opt(Level) });
 export type Request = Static<typeof Request>;
 
 export const MilestoneDraft = obj({ title: str({ min: 1, max: 200 }), goal: Text, requirements: arr(str()) });
@@ -50,11 +57,11 @@ export const Worker = obj({
 });
 export type Worker = Static<typeof Worker>;
 
-export const Project = obj({
+const PROJECT = {
 	/** One more at each change: an approval names the one the person read. */
 	revision: int(),
 	status: oneOf("draft", "running", "blocked", "failed", "stopped", "done"),
-	request: Request,
+	request: RequestV2,
 	/** What the person said last (what to change, a resume's note). */
 	note: union([str(), nul()]),
 	/** Why it is blocked, failed or stopped. */
@@ -63,7 +70,9 @@ export const Project = obj({
 	workers: arr(Worker),
 	/** The submission its gates check now: the call that made it and its evidence. */
 	open: union([obj({ run: int(), evidence: Evidence }), nul()]),
-});
+};
+export const ProjectV2 = obj(PROJECT);
+export const Project = obj({ ...PROJECT, request: Request });
 export type Project = Static<typeof Project>;
 
 export const EMPTY: Project = {

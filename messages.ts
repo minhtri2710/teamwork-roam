@@ -18,6 +18,7 @@ export const messages = teamworkPlugin.messages({
 		requirements: "Requirements",
 		checkedBy: (check: string) => `Check: ${check}`,
 		ruledOut: (items: string) => `Ruled out: ${items}`,
+		reviewLevel: (level: string) => `Reviewers: the model of level ${level}`,
 		milestones: "Milestones",
 		noPlan: "No plan yet.",
 		milestoneDone: "passed",

@@ -40,6 +40,7 @@ it("sends a draft back with the person's note, and approves the revision they re
 	const { page, made, decisions } = await opened(draft, "participant");
 	await page.screen.findByText("A polite greeter");
 	await page.screen.findByText("Check: run it");
+	await page.screen.findByText("Reviewers: the model of level hard");
 	await page.user.type(page.screen.getByLabelText("Note to the agent"), "Shorter");
 	await page.user.click(page.screen.getByRole("button", { name: "Send back" }));
 	await page.screen.findByText("Sent back: Shorter");

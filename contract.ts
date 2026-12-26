@@ -15,9 +15,10 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { messages } from "./messages.ts";
 import { teamworkPlugin } from "./plugin.ts";
-import { Evidence, Milestones, Project, Request, Verdict, Worker } from "./src/project.ts";
+import { Evidence, Milestones, Project, ProjectV2, Request, RequestV2, Verdict, Worker } from "./src/project.ts";
 
 export { messages } from "./messages.ts";
+export { Level } from "./src/project.ts";
 
 const Note = str({ max: 4_000 });
 export const Workers = arr(Worker, { max: 50 });
@@ -28,14 +29,14 @@ export const ProjectView = teamworkPlugin.view("project");
 const ProjectKindV1 = teamworkPlugin.thing("project", {
 	version: 1,
 	make: { atLeast: editor },
-	state: { project: Project },
+	state: { project: ProjectV2 },
 	methods: {
-		revise: method(Request),
+		revise: method(RequestV2),
 		plan: method(obj({ milestones: Milestones })),
 		own: method(obj({ workers: Workers })),
 		halt: method(obj(HALT)),
-		openRound: method(obj({ run: int(), evidence: Evidence }), Project),
-		closeRound: method(obj({ run: int(), verdicts: arr(Verdict) }), Project),
+		openRound: method(obj({ run: int(), evidence: Evidence }), ProjectV2),
+		closeRound: method(obj({ run: int(), verdicts: arr(Verdict) }), ProjectV2),
 		approve: method(obj({ revision: int() })),
 		sendBack: method(obj({ revision: int(), note: Note })),
 		stop: method(obj({ note: Note })),
@@ -56,17 +57,24 @@ const ProjectKindV1 = teamworkPlugin.thing("project", {
 			atLeast: participant,
 		},
 	},
-	input: Request,
+	input: RequestV2,
 });
 
 /** Version 2: `dropRound`, for a submission that ended without its verdicts, and an approval's note. */
-export const ProjectKind = ProjectKindV1.evolve((e) =>
+export const ProjectKindV2 = ProjectKindV1.evolve((e) =>
 	e
 		.args("approve", obj({ revision: int(), note: opt(Note) }))
 		.addMethod("dropRound", obj({ run: int() }), nul())
 		.changeTick("work", {
 			gives: ["read", "revise", "plan", "own", "halt", "openRound", "closeRound", "dropRound"],
 		}),
+);
+
+/** Version 3: a request's `level`. */
+export const ProjectKind = ProjectKindV2.evolve(
+	(e) =>
+		e.state("project", Project).args("revise", Request).result("openRound", Project).result("closeRound", Project),
+	{ input: Request },
 );
 
 export type ProjectId = IdOf<typeof ProjectKind>;

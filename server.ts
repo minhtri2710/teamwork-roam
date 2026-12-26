@@ -28,14 +28,27 @@ import { teamworkPlugin } from "./plugin.ts";
 import * as steps from "./src/project.ts";
 
 const State = teamworkPlugin.thingValue(ProjectKind, "state", {
-	version: 1,
+	version: 2,
 	schema: steps.Project,
 	empty: steps.EMPTY,
+	migrate: (old) => old as steps.Project,
 });
+
+/** The project for a holder from before version 3, which knows no `level`. */
+const withoutLevel = ({ request: { level: _, ...request }, ...project }: steps.Project) => ({ ...project, request });
+const AS_IS = { args: <T>(old: T) => old };
+const BEFORE_LEVELS = {
+	revise: AS_IS,
+	openRound: { result: withoutLevel },
+	closeRound: { result: withoutLevel },
+};
 
 export default defineFacet((host) => {
 	thingServer(host, ProjectKind, {
-		accepts: { 1: { methods: { approve: { args: (old) => old } } } },
+		accepts: {
+			1: { state: { project: withoutLevel }, methods: { ...BEFORE_LEVELS, approve: AS_IS } },
+			2: { state: { project: withoutLevel }, methods: BEFORE_LEVELS },
+		},
 		values: [State],
 		implement: ({ thing, workspace, caller, self }) => {
 			const state = State.at(self, thing);

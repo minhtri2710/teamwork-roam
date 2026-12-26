@@ -24,6 +24,11 @@ A port of [pi-teamwork](https://github.com/minhtri2710/pi-teamwork), a Pi CLI ex
 4. One objection sends the milestone back. After three failed rounds the project is **blocked** until you choose
    **Resume**, which gives three more. You can **Stop** a project and resume it later.
 
+To put the reviewers on another model, ask for a level in the request: `easy`, `medium` or `hard`, as set in Beowulf's
+Utils plugin. You see it in the project before you approve, and the agent can't change it after. Its model is looked up
+at each submission. Without Utils, or when the level has no model the session may use, reviewers run on the session
+agent's model.
+
 The project shows its status, milestones, each reviewer's verdict and who owns which paths. It survives a restart; a
 review that was cut off starts its unfinished reviewers again.
 
@@ -33,7 +38,7 @@ review that was cut off starts its unfinished reviewers again.
 - While subagents own paths, `edit` and `write` are refused outside them. Shell commands are not checked.
 - Stop does not end reviewers that are running. Their verdicts no longer count, and the agent is told to stop its
   subagents.
-- Reviewers use the session agent's model, and each round starts two to five of them.
+- Each round starts two to four reviewers. They use the session agent's model, unless the request names a level.
 - Projects work in sessions with code mode and subagents on.
 
 ## What differs from the original

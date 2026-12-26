@@ -37,6 +37,7 @@ export function ProjectScreen({ held }: Props) {
 					</Stack>
 				))}
 				{request.ruledOut.length === 0 ? null : <Text>{t("ruledOut", request.ruledOut.join(", "))}</Text>}
+				{request.level === undefined ? null : <Text>{t("reviewLevel", request.level)}</Text>}
 			</Stack>
 			{project.status === "draft" ? null : <Milestones project={project} />}
 			{project.workers.length === 0 ? null : (

@@ -18,7 +18,7 @@ import {
 	Workspace,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
-import { conversationKey } from "@earendil-works/pi-roam/v1/harness";
+import { conversationKey, type ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { SubagentToolsKind } from "@earendil-works/pi-roam/v1/subagents";
 import { chord, hook, type ToolExecutionApi, ToolTask } from "@earendil-works/pi-roam/v1/worker";
 import {
@@ -35,6 +35,7 @@ import {
 import { HALT, ProjectId, ProjectKind, Workers } from "./contract.ts";
 import { teamworkPlugin } from "./plugin.ts";
 import { FINAL_GATE, type Gate, gateTask, judge, replySchema } from "./src/gates.ts";
+import { levelModel } from "./src/levels.ts";
 import { refusal } from "./src/ownership.ts";
 import {
 	current,
@@ -135,7 +136,8 @@ const INSTRUCTIONS = [
 	"First agree on the goal with the person: ask what is unclear and what they rule out. Then propose: an objective, and " +
 		"requirements R1, R2, ... each with how it is checked (a command, a measurement, a rubric). ruledOut names shortcuts " +
 		"they don't want: libraries, open-source-core (copying core logic), external-tools (handing them core work), " +
-		"read-tests (reading tests to guess the answer).",
+		"read-tests (reading tests to guess the answer). level (easy, medium, hard) only when they want the reviewers on the " +
+		"model they set for such work; left out, or when it has none, reviewers run on yours.",
 	`Show it with ${OPEN}({ thing: project }) and tell the person to approve it or send it back there. Then end your turn: ` +
 		"their decision comes as a message, and no agent can approve. Sent back: call propose again with `project`.",
 	"kind: general (software, research; gates critic, challenger, auditor), review (a review of a document; critic, " +
@@ -314,8 +316,12 @@ type Context = Parameters<ToolExecutionApi["agent"]>[0];
 
 /** Runs the current milestone's gates at once, then the Success Auditor when they passed and it is due. */
 async function review(project: Project, run: number, api: ToolExecutionApi, context: Context): Promise<VerdictOf[]> {
+	const { level } = project.request;
+	// The same after a restart, whose rerun finds its reviewers by what they were started with.
+	const model =
+		level && (await api.memo(teamworkPlugin.id("reviewers"), await levelModel(level, api, context), context));
 	const gates = requiredGates(project);
-	const check = (gate: Gate) => reviewed(project, gate, run, api, context);
+	const check = (gate: Gate) => reviewed(project, gate, model ?? undefined, run, api, context);
 	const verdicts = await Promise.all(gates.filter((gate) => gate !== FINAL_GATE).map(check));
 	if (gates.includes(FINAL_GATE) && verdicts.every(({ pass }) => pass)) verdicts.push(await check(FINAL_GATE));
 	return verdicts;
@@ -328,6 +334,7 @@ async function review(project: Project, run: number, api: ToolExecutionApi, cont
 async function reviewed(
 	project: Project,
 	gate: Gate,
+	model: ModelChoice | undefined,
 	run: number,
 	api: ToolExecutionApi,
 	context: Context,
@@ -339,6 +346,7 @@ async function reviewed(
 			name,
 			task: gateTask(project, milestone, gate),
 			tools: REVIEW_TOOLS,
+			...(model && { model }),
 			once: true,
 			schema: replySchema(gate) as JsonObject,
 		};

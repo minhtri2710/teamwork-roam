@@ -21,6 +21,7 @@ const REQUEST: Request = {
 	objective: "A polite greeter",
 	requirements: [{ id: "R1", text: "Greets", check: "run it" }],
 	ruledOut: ["libraries"],
+	level: "hard",
 };
 
 export type Made = { readonly session: WorkspaceId; readonly thing: ProjectId };

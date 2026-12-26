@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- New: a request can name a level (easy, medium, hard) for its reviewers. Their model comes from the Utils plugin's
+  levels at each submission; without one they run on the session agent's model, as before. Projects saved by this version
+  can't be read by an older one.
 - Fixed: `npm run link` made links that lead nowhere when Pi Roam is not installed; it says so now.
 - Fixed: a project that lives above a session guided and guarded every session below it, and a decision on it went to
   whichever session it was opened from. A project belongs to the session it lives in alone.
