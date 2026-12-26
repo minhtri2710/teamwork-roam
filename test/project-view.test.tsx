@@ -1,145 +1,86 @@
-// The project's view on page stand-ins: what a person reads, and the decisions each status offers them.
+// The project's view in a page of a real browser on a real Pi: what a person reads, and the decisions each status offers
+// them, each taken by the server. A component test: it is what one page draws and sends. The project lives in a session,
+// as a decision is told to its agent (`project-view.node.ts`).
 import assert from "node:assert/strict";
-import { afterEach, it } from "node:test";
-import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
-import { ids } from "@earendil-works/pi-roam/v1/testing";
-import { type PageStandIns, pageStandIns, standIn, standInValue } from "@earendil-works/pi-roam/v1/testing/page";
+import { it } from "node:test";
+import { componentPage } from "@earendil-works/pi-roam/v1/testing/component";
 import { PageView, usePageView } from "@earendil-works/pi-roam/v1/web";
 import { waitFor } from "@testing-library/dom";
 import { ProjectKind, ProjectView } from "../contract.ts";
-import { EMPTY, type Project } from "../src/project.ts";
-import web from "../web.tsx";
-
-const pi = ids.workspace("pi");
-const thing = ids.thing("p1", ProjectKind);
-const DRAFT: Project = {
-	...EMPTY,
-	revision: 4,
-	request: {
-		kind: "general",
-		objective: "A polite greeter",
-		requirements: [{ id: "R1", text: "Greets", check: "run it" }],
-		ruledOut: ["libraries"],
-	},
-};
-const BLOCKED: Project = {
-	...DRAFT,
-	status: "blocked",
-	reason: "M1 did not pass",
-	workers: [{ name: "ann", paths: ["src/a"] }],
-	milestones: [
-		{
-			id: "M1",
-			title: "Greet",
-			goal: "It greets",
-			requirements: ["R1"],
-			done: false,
-			allowed: 4,
-			rounds: [
-				{ run: 0, evidence: "x", passed: false, verdicts: [] },
-				{
-					run: 1,
-					evidence: "x",
-					passed: false,
-					verdicts: [{ gate: "critic", pass: false, summary: "It is rude" }],
-				},
-			],
-		},
-	],
-};
+import { blocked, draft, type Made, stored } from "./project-view.node.ts";
 
 function Page() {
 	return <PageView current page={usePageView()} />;
 }
 
-let page: PageStandIns;
-afterEach(() => page.close(context));
-
-async function opened(project: Project, ticks: ("read" | "decide")[]) {
-	const value = standInValue<Project>(project);
-	const refuse = async (): Promise<never> => {
-		throw new Error("an agent's step");
-	};
-	page = await pageStandIns(
-		{
-			tree: {
-				workspace: pi,
-				kind: ids.kind("pi.things.pi"),
-				name: "Root",
-				things: [{ thing, kind: ProjectKind.name, name: "Greeter", ticks }],
-			},
-			serve: [
-				standIn(ProjectKind, ({ self }) => ({
-					project: () => value.watch(self),
-					revise: refuse,
-					plan: refuse,
-					own: refuse,
-					halt: refuse,
-					openRound: refuse,
-					closeRound: refuse,
-					dropRound: refuse,
-					approve: async () => {
-						value.set({ ...value.value, status: "running" });
-						return null;
-					},
-					sendBack: async ({ note }) => {
-						value.set({ ...value.value, note });
-						return null;
-					},
-					stop: async () => null,
-					resume: async () => null,
-				})),
-			],
-			builtIns: ["things", "transcript", "mentions", "preferences"],
-			facets: [{ name: "beowulf.teamwork", facet: web }],
-			address: `/w/${pi}/t/${thing}?view=${ProjectView}`,
+/** The page of a person with role `as`, at the project `make` makes. */
+async function opened(make: typeof blocked, as: "participant" | "viewer") {
+	let made: Made | undefined;
+	const page = await componentPage({
+		as,
+		builtIns: ["things", "transcript", "mentions", "preferences"],
+		address: async ({ pi, team, person, name }) => {
+			made = await make(team, person, name);
+			return `/w/${pi}/${team}/${made.session}/t/${made.thing}?view=${ProjectView}`;
 		},
-		context,
-	);
+	});
 	page.render(<Page />);
+	/** The decisions the page sent, in order. */
+	const decisions = () =>
+		page.calls.log
+			.filter(({ contract }) => contract === ProjectKind.name)
+			.map(({ method, args }) => [method, ...args]);
+	return { page, made: made!, decisions };
 }
 
 const steps = () =>
 	[...document.querySelectorAll<HTMLElement>("[data-teamwork-step]")].map(({ dataset }) => dataset.teamworkStep);
-const calls = () => page.log.calls.map(({ method, args }) => [method, args]);
 
 it("sends a draft back with the person's note, and approves the revision they read", async () => {
-	await opened(DRAFT, ["read", "decide"]);
+	const { page, made, decisions } = await opened(draft, "participant");
 	await page.screen.findByText("A polite greeter");
 	await page.screen.findByText("Check: run it");
 	await page.user.type(page.screen.getByLabelText("Note to the agent"), "Shorter");
 	await page.user.click(page.screen.getByRole("button", { name: "Send back" }));
 	await page.screen.findByText("Sent back: Shorter");
+	await page.loaded();
 	await page.user.click(page.screen.getByRole("button", { name: "Approve" }));
+	await waitFor(() => assert.equal(decisions().length, 2));
+	assert.deepEqual(decisions(), [
+		["sendBack", { revision: 4, note: "Shorter" }],
+		["approve", { revision: 5 }],
+	]);
 	await waitFor(() => assert.deepEqual(steps(), ["stop"]));
-	const made = JSON.stringify(calls());
-	assert.ok(made.includes('["sendBack",{"revision":4,"note":"Shorter"}]'), made);
-	assert.ok(made.includes('["approve",{"revision":4}]'), made);
-	assert.deepEqual(page.errors, []);
+	const { status, note } = await stored(made);
+	assert.deepEqual([status, note], ["running", null]);
+	await page.loaded();
 });
 
 it("sends the note typed with an approval along", async () => {
-	await opened(DRAFT, ["read", "decide"]);
+	const { page, made, decisions } = await opened(draft, "participant");
 	await page.screen.findByText("A polite greeter");
 	await page.user.type(page.screen.getByLabelText("Note to the agent"), "Use French");
 	await page.user.click(page.screen.getByRole("button", { name: "Approve" }));
+	await waitFor(() => assert.equal(decisions().length, 1));
+	assert.deepEqual(decisions(), [["approve", { revision: 4, note: "Use French" }]]);
 	await waitFor(() => assert.deepEqual(steps(), ["stop"]));
-	const made = JSON.stringify(calls());
-	assert.ok(made.includes('["approve",{"revision":4,"note":"Use French"}]'), made);
+	const { status, note } = await stored(made);
+	assert.deepEqual([status, note], ["running", "Use French"]);
+	await page.loaded();
 });
 
 it("shows why a project is blocked, each gate's verdict and the workers, and offers to resume it", async () => {
-	await opened(BLOCKED, ["read", "decide"]);
+	const { page } = await opened(blocked, "participant");
 	await page.screen.findByText("M1 did not pass");
 	await page.screen.findByText("critic: fail. It is rude");
 	await page.screen.findByText("Cut short, without verdicts.");
 	await page.screen.findByText("ann: src/a");
 	assert.deepEqual(steps(), ["resume", "stop"]);
-	assert.deepEqual(page.errors, []);
 });
 
 it("offers a reader no decision", async () => {
-	await opened(DRAFT, ["read"]);
+	const { page } = await opened(draft, "viewer");
 	await page.screen.findByText("A polite greeter");
+	await page.loaded();
 	assert.deepEqual(steps(), []);
 });
