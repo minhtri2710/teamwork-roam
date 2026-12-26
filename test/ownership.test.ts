@@ -57,6 +57,25 @@ it("lets a name own paths in two projects, and nobody what another owns by anoth
 	assert.match((await refusal(alias, "dora", "alias/x.ts", env, context)) ?? "", /belongs to ann/);
 });
 
+it("gives a path that owners in two projects claim to one of them: the deeper claim, else the first", async () => {
+	const deeper = [
+		{ name: "ann", paths: ["src"] },
+		{ name: "ben", paths: ["src/a"] },
+	];
+	for (const workers of [deeper, deeper.toReversed()]) {
+		assert.equal(await refusal(workers, "ben", "src/a/x.ts", env, context), undefined);
+		assert.match((await refusal(workers, "ann", "src/a/x.ts", env, context)) ?? "", /belongs to ben/);
+		assert.equal(await refusal(workers, "ann", "src/c.ts", env, context), undefined);
+		assert.match((await refusal(workers, undefined, "src/a/x.ts", env, context)) ?? "", /belongs to ben/);
+	}
+	const same = [
+		{ name: "ann", paths: ["src/a"] },
+		{ name: "ben", paths: ["src/A/"] },
+	];
+	assert.equal(await refusal(same, "ann", "src/a/x.ts", env, context), undefined);
+	assert.match((await refusal(same, "ben", "src/a/x.ts", env, context)) ?? "", /belongs to ann/);
+});
+
 it("refuses a write while it can't tell where another's paths lead", async () => {
 	const lost = [{ name: "ben", paths: ["src/a/dangling.ts"] }];
 	assert.match((await refusal(lost, undefined, "nowhere", env, context)) ?? "", /can't tell where ben's/);

@@ -36,6 +36,7 @@ review that was cut off starts its unfinished reviewers again.
 
 - Reviewers are told to change nothing, but they can run commands, so nothing stops a command that changes files.
 - While subagents own paths, `edit` and `write` are refused outside them. Shell commands are not checked.
+  Where owners in two projects overlap, the deeper path counts; for the same path, the first project.
 - Stop does not end reviewers that are running. Their verdicts no longer count, and the agent is told to stop its
   subagents.
 - Each round starts two to four reviewers. They use the session agent's model, unless the request names a level.

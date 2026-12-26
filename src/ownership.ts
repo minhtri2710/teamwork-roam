@@ -14,23 +14,29 @@ export async function refusal(
 ): Promise<string | undefined> {
 	const target = await realPath(env, path, context);
 	if (target === undefined) return `teamwork: can't tell where ${path} leads, so whose it is`;
-	const leadsTo = async (owned: string) => {
+	/** How deep `owned` is when `path` lies in it, else 0; undefined: can't tell. */
+	const depthOf = async (owned: string) => {
 		const real = await realPath(env, owned, context);
-		return real === undefined ? undefined : `${folded(target)}/`.startsWith(`${folded(real)}/`);
+		if (real === undefined) return undefined;
+		const start = `${folded(real)}/`;
+		return `${folded(target)}/`.startsWith(start) ? start.length : 0;
 	};
 	// One name may own paths in several projects.
 	const own = workers.filter(({ name }) => name === caller).flatMap(({ paths }) => paths);
-	if (own.length > 0 && !(await Promise.all(own.map(leadsTo))).includes(true))
+	if (own.length > 0 && !(await Promise.all(own.map(depthOf))).some(Boolean))
 		return `teamwork: ${path} is outside the paths you own (${own.join(", ")}). Report what else needs changing.`;
-	for (const { name, paths } of workers) {
-		if (name === caller) continue;
+	// Owners in two projects may claim one path: the deepest claim has it, of equal ones the first.
+	let owner: { name: string; depth: number } | undefined;
+	for (const { name, paths } of workers)
 		for (const owned of paths) {
-			const leads = await leadsTo(owned);
-			if (leads === undefined) return `teamwork: can't tell where ${name}'s ${owned} leads, so whose ${path} is`;
-			if (leads) return `teamwork: ${path} belongs to ${name}`;
+			const depth = await depthOf(owned);
+			if (depth === undefined) {
+				if (name === caller) continue;
+				return `teamwork: can't tell where ${name}'s ${owned} leads, so whose ${path} is`;
+			}
+			if (depth > (owner?.depth ?? 0)) owner = { name, depth };
 		}
-	}
-	return undefined;
+	return owner === undefined || owner.name === caller ? undefined : `teamwork: ${path} belongs to ${owner.name}`;
 }
 
 /** `path` with its links followed, also when it doesn't exist yet; undefined when a link leads nowhere or it can't be read. */

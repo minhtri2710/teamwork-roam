@@ -1,7 +1,7 @@
 // The worker's part in a real session worker: the prompt section, the ownership gate, who may call what, and a review
 // that a restart cuts off.
 import assert from "node:assert/strict";
-import { cp, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { cp, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, it } from "node:test";
@@ -181,6 +181,25 @@ it("keeps workers to the paths they own, also from a script", async () => {
 	assert.equal(await readFile(join(folder, "a/x.txt"), "utf8"), "ann");
 	await assert.rejects(readFile(join(folder, "b.txt")), /ENOENT/);
 	await decide(project, (it, ctx) => it.stop({ note: "" }, ctx));
+});
+
+it("locks no owner out of its paths that an owner in another project has around them", async () => {
+	const [one, two] = [await running("Around"), await running("Inside")];
+	await script(
+		`await ${T}own({ project: "${one}", workers: [{ name: "cleo", paths: ["lib"] }] });
+		await ${T}own({ project: "${two}", workers: [{ name: "dan", paths: ["lib/d"] }] });
+		for (const name of ["cleo", "dan"]) await ${SPAWN}({ name, task: "I am " + name, once: true });`,
+		({ messages }) => {
+			const me = JSON.stringify(messages).includes("I am cleo") ? "cleo" : "dan";
+			const write = (path: string) => `try { await tools.write({ path: "${path}", content: "${me}" }) } catch {}`;
+			return messages.at(-1)?.role === "user"
+				? calls("codemode", { code: `${write(`lib/${me}.txt`)}; ${write(`lib/d/${me}.txt`)}` })
+				: fauxAssistantMessage("ok");
+		},
+	);
+	assert.deepEqual((await readdir(join(folder, "lib"))).toSorted(), ["cleo.txt", "d"]);
+	assert.deepEqual(await readdir(join(folder, "lib/d")), ["dan.txt"]);
+	for (const project of [one, two]) await decide(project, (it, ctx) => it.stop({ note: "" }, ctx));
 });
 
 it("neither guides nor guards a session for a project that lives above it", async () => {
