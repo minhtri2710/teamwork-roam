@@ -25,6 +25,8 @@
 - Fixed: a note typed before **Approve** was thrown away; the agent gets it now.
 - Fixed: a stopped, blocked or failed project let everyone into its owners' paths at once, and its owners out of them,
   while they still worked. That holds now until each of them is done.
+- Fixed: an owner's paths were taken from the folder of whoever wrote, so with a folder of its own its files were open to
+  others and theirs closed. They start where the owner works now. While the session's agents aren't known, writes wait.
 
 ## [0.1.0]
 

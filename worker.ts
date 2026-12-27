@@ -41,7 +41,7 @@ import { HALT, ProjectId, ProjectKind, Workers } from "./contract.ts";
 import { teamworkPlugin } from "./plugin.ts";
 import { FINAL_GATE, type Gate, gateTask, judge, replySchema } from "./src/gates.ts";
 import { levelModel, unused } from "./src/levels.ts";
-import { refusal } from "./src/ownership.ts";
+import { type Claim, refusal } from "./src/ownership.ts";
 import {
 	current,
 	Evidence,
@@ -52,7 +52,6 @@ import {
 	roundOf,
 	Verdict,
 	type Verdict as VerdictOf,
-	type Worker,
 } from "./src/project.ts";
 
 const tool = (verb: string) => agentTool(ProjectKind.name, verb);
@@ -107,7 +106,8 @@ export default defineFacet((host, self) => {
 							const { path } = call.arguments;
 							if (all.length === 0 || typeof path !== "string") return undefined;
 							const known = settings.value;
-							if (known?.known !== true) return undefined;
+							if (known?.known !== true)
+								return { block: "teamwork: who may write here is not loaded yet: try again" };
 							const key = conversationKey(api.conversationId);
 							const open = harness.value;
 							const location = await open?.location(key, context);
@@ -117,7 +117,7 @@ export default defineFacet((host, self) => {
 							const named = new Map<string, ConversationKey>();
 							for (const [one, { name, archived }] of known.conversations)
 								if (name !== undefined && !(archived && named.has(name))) named.set(name, one);
-							const claims: Worker[] = [];
+							const claims: Claim[] = [];
 							for (const { running, ...worker } of all) {
 								const at = named.get(worker.name);
 								// A project that stopped ends no subagent: its owners are held, and kept from others, while they work.
@@ -126,7 +126,11 @@ export default defineFacet((host, self) => {
 									const live = at && (await api.snapshot(LiveDoc, conversationId(at), context));
 									if (live?.run === undefined) continue;
 								}
-								claims.push(worker);
+								// Its paths start where it works; before it is spawned, where the main agent does.
+								const from = await open?.location(at ?? known.main, context);
+								if (from !== undefined && from.machine !== location!.machine) continue;
+								const own = from && (await open?.env(from, context));
+								claims.push({ ...worker, ...(own && { env: own }) });
 							}
 							const block = await refusal(claims, known.conversations.get(key)?.name, path, env, context);
 							return block === undefined ? undefined : { block };

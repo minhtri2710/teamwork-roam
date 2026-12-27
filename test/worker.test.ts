@@ -1,7 +1,7 @@
 // The worker's part in a real session worker: the prompt section, the ownership gate, who may call what, and a review
 // that a restart cuts off.
 import assert from "node:assert/strict";
-import { cp, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, it } from "node:test";
@@ -207,6 +207,20 @@ it("holds an owner that still works to its paths after a stop, and frees them on
 	await assert.rejects(readFile(join(folder, "outside.txt")), /ENOENT/);
 	assert.doesNotMatch(await script(main), /belongs to eve/);
 	assert.equal(await readFile(join(folder, "e/x.txt"), "utf8"), "main");
+});
+
+it("takes an owner's paths from the folder it works in, whoever writes", async () => {
+	const project = await running("Elsewhere");
+	await mkdir(join(folder, "sub"));
+	const said = await script(
+		`await ${T}own({ project: "${project}", workers: [{ name: "fay", paths: ["f"] }] });
+		await ${SPAWN}({ name: "fay", task: "wait", location: { folder: ${JSON.stringify(join(folder, "sub"))} } });
+		const tried = async (path) => { try { await tools.write({ path, content: "main" }); return "wrote"; } catch (error) { return String(error); } };
+		return { hers: await tried("sub/f/x.txt"), other: await tried("f/x.txt") };`,
+	);
+	assert.match(said, /"hers":\s*"[^"]*belongs to fay/);
+	assert.match(said, /"other":\s*"wrote"/);
+	await decide(project, (it, ctx) => it.stop({ note: "" }, ctx));
 });
 
 it("locks no owner out of its paths that an owner in another project has around them", async () => {

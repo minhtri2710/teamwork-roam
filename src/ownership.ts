@@ -4,9 +4,12 @@ import type { Context } from "@earendil-works/pi-roam/v1";
 import type { ExecutionEnv } from "@earendil-works/pi-roam/v1/worker";
 import { folded, type Worker } from "./project.ts";
 
+/** An owner, and where its paths start from; left out, where the caller works. */
+export type Claim = Worker & { readonly env?: ExecutionEnv };
+
 /** Why `caller` may not write `path` under the ownership `workers`; undefined: it may. */
 export async function refusal(
-	workers: readonly Worker[],
+	workers: readonly Claim[],
 	caller: string | undefined,
 	path: string,
 	env: ExecutionEnv,
@@ -15,21 +18,21 @@ export async function refusal(
 	const target = await realPath(env, path, context);
 	if (target === undefined) return `teamwork: can't tell where ${path} leads, so whose it is`;
 	/** How deep `owned` is when `path` lies in it, else 0; undefined: can't tell. */
-	const depthOf = async (owned: string) => {
-		const real = await realPath(env, owned, context);
+	const depthOf = async (owned: string, from = env) => {
+		const real = await realPath(from, owned, context);
 		if (real === undefined) return undefined;
 		const start = `${folded(real)}/`;
 		return `${folded(target)}/`.startsWith(start) ? start.length : 0;
 	};
 	// One name may own paths in several projects.
 	const own = workers.filter(({ name }) => name === caller).flatMap(({ paths }) => paths);
-	if (own.length > 0 && !(await Promise.all(own.map(depthOf))).some(Boolean))
+	if (own.length > 0 && !(await Promise.all(own.map((owned) => depthOf(owned)))).some(Boolean))
 		return `teamwork: ${path} is outside the paths you own (${own.join(", ")}). Report what else needs changing.`;
 	// Owners in two projects may claim one path: the deepest claim has it, of equal ones the first.
 	let owner: { name: string; depth: number } | undefined;
-	for (const { name, paths } of workers)
+	for (const { name, paths, env: from } of workers)
 		for (const owned of paths) {
-			const depth = await depthOf(owned);
+			const depth = await depthOf(owned, from);
 			if (depth === undefined) {
 				if (name === caller) continue;
 				return `teamwork: can't tell where ${name}'s ${owned} leads, so whose ${path} is`;
