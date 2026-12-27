@@ -287,6 +287,25 @@ it("starts no Success Auditor for a project that was stopped, and ends its revie
 	assert.deepEqual([left.status, left.open], ["stopped", null]);
 });
 
+it("keeps others out of what an owner still works on after a halt, though it also owns in a running project", async () => {
+	const [halted, other] = [await running("Halts"), await running("Runs")];
+	const go = Promise.withResolvers<void>();
+	const said = await script(
+		`await ${T}own({ project: "${halted}", workers: [{ name: "kay", paths: ["k1"] }] });
+		await ${T}own({ project: "${other}", workers: [{ name: "kay", paths: ["k2"] }] });
+		await ${SPAWN}({ name: "kay", task: "wait" });
+		await ${T}halt({ project: "${halted}", status: "blocked", reason: "Needs a key" });
+		try { await tools.write({ path: "k1/x.txt", content: "main" }); return "wrote"; } catch (error) { return String(error); }`,
+		async () => {
+			await go.promise;
+			return fauxAssistantMessage("ok");
+		},
+	);
+	go.resolve();
+	assert.match(said, /belongs to kay/);
+	for (const one of [halted, other]) await stop(one);
+});
+
 it("frees an owner's paths once it was stopped, archived or failed, if it never started, and after a restart", async () => {
 	const project = await running("Halted");
 	const names = ["halted", "shelved", "failing", "restarted"];

@@ -47,6 +47,8 @@ review that was cut off starts its unfinished reviewers again.
   works for, and ending it could end the other's work. Stop it yourself if it works for the stopped one.
 - When a project is blocked or fails, its owners that still work are held to their paths, and others kept out, until
   they are done.
+- Paths are free at once, also while their owner still works, when the milestone passes, when the agent sets other
+  owners, and when the project is removed.
 - Each round starts two to four reviewers. They use the session agent's model, unless the request names a level.
 - Projects work in sessions with code mode and subagents on.
 

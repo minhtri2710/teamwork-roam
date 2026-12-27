@@ -153,7 +153,6 @@ export default defineFacet((host, self) => {
 								const at = named.get(worker.name);
 								// Owners that still work after a halt are held to their paths, and others kept out.
 								if (!running) {
-									if (all.some((other) => other.running && other.name === worker.name)) continue;
 									const live = at && (await api.snapshot(LiveDoc, conversationId(at), context));
 									if (live?.run === undefined) continue;
 								}
