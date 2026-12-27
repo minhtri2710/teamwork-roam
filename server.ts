@@ -103,7 +103,8 @@ export default defineFacet((host) => {
 			const decide = async (
 				kind: Decision["kind"],
 				step: (project: steps.Project) => void,
-				text: string,
+				/** With a function, from the project as decided and its name. */
+				text: string | ((project: steps.Project, name: string) => string),
 				ctx: Ctx<PiRoamPrincipal>,
 				heard?: () => Promise<void>,
 			) => {
@@ -119,6 +120,12 @@ export default defineFacet((host) => {
 				const asServer = <T>(act: (root: Ctx<PiRoamPrincipal>) => Promise<T>) => host.root(act, BACKGROUND_CONTEXT);
 				const id = uuidv7();
 				const drop = () => asServer((root) => untold.drop({ id }, root));
+				const nameOf = async (root: Ctx<PiRoamPrincipal>) => {
+					const { list } = await root.get(ThingsList, { workspace, kind: ProjectKind.name, from: "" });
+					return (
+						(await until(list, () => true, root)).rows.find((row) => row.thing === thing)?.name ?? "the project"
+					);
+				};
 				const save = async (root: Ctx<PiRoamPrincipal>): Promise<{ before: steps.Project; decision: Decision }> => {
 					const before: steps.Project = JSON.parse(JSON.stringify(state.value.value));
 					const next: steps.Project = JSON.parse(JSON.stringify(before));
@@ -130,7 +137,8 @@ export default defineFacet((host) => {
 						workspace,
 						revision: before.revision + 1,
 						note: next.note ?? "",
-						text: `[teamwork project ${thing}] ${text}`,
+						text:
+							typeof text === "string" ? `[teamwork project ${thing}] ${text}` : text(next, await nameOf(root)),
 						person,
 						name,
 					};
@@ -197,7 +205,10 @@ export default defineFacet((host) => {
 					decide(
 						"approve",
 						(project) => steps.approve(project, revision, note.trim()),
-						`I approve the request. Start. ${note}`.trim(),
+						({ request: { requirements } }, name) => {
+							const size = requirements.length === 1 ? "1 requirement" : `${requirements.length} requirements`;
+							return `Approved: ${name} (${size}). Start. ${note}`.trim();
+						},
 						ctx,
 					),
 				sendBack: ({ revision, note }, ctx) => {

@@ -60,11 +60,16 @@ before(async () => {
 });
 after(() => t?.close(context));
 
+/** Each has a name of its own: an approval is told with the name alone. */
+const names = new Map<ProjectId, string>();
 const projectIn = (workspace: WorkspaceId): Promise<ProjectId> =>
 	t.host.root(async (ctx) => {
+		const name = `Greeter ${names.size + 1}`;
 		const by = { kind: "person", person: owner.person } as const;
-		const args = { workspace, name: "Greeter", input: REQUEST, by };
-		return (await makeThing(await ctx.get(Things, {}), ProjectKind, args, ctx)).thing;
+		const args = { workspace, name, input: REQUEST, by };
+		const { thing } = await makeThing(await ctx.get(Things, {}), ProjectKind, args, ctx);
+		names.set(thing, name);
+		return thing;
 	}, context);
 
 /** `thing` as the owner sees it through the session. */
@@ -125,7 +130,13 @@ async function told(project: ProjectId): Promise<number> {
 		const main = (await until(agent.main, (key) => key !== null, within("the main conversation", ctx)))!;
 		const feed = await ctx.get(AgentConversation, { session: sessionOf(session), conversation: main });
 		const { items } = await withTicks(feed, "read")!.entries({ limit: 100, order: "descending" }, ctx);
-		return JSON.stringify(items).split(`[teamwork project ${project}]`).length - 1;
+		const text = JSON.stringify(items);
+		return (
+			text.split(`[teamwork project ${project}]`).length -
+			1 +
+			text.split(`Approved: ${names.get(project)} (1 requirement). Start.`).length -
+			1
+		);
 	}, context);
 }
 const settled = () => sleep(300, context);
