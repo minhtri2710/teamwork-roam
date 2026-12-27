@@ -15,6 +15,11 @@ export const GATES: Readonly<Record<(typeof KINDS)[number], readonly Gate[]>> = 
 	math: ["verifier", "critic", "auditor"],
 };
 
+/** A reviewer's name, and whether `name` is one of submission `run`, whose number is the session's own. */
+export const reviewer = (milestone: string, gate: Gate, run: number, attempt: number) =>
+	`${milestone} ${gate} ${run}.${attempt}`;
+export const reviews = (name: string, run: number) => new RegExp(`^M\\d+ [a-z-]+ ${run}\\.\\d+$`).test(name);
+
 const FABRICATION =
 	"fabricated output (results, logs or test outcomes the work did not produce) and facade implementations (code that " +
 	"looks complete but stubs, hardcodes or special-cases its way past the checks)";

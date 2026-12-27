@@ -39,7 +39,7 @@ import {
 } from "@earendil-works/pi-roam/v1/worker/harness";
 import { HALT, ProjectId, ProjectKind, Workers } from "./contract.ts";
 import { teamworkPlugin } from "./plugin.ts";
-import { FINAL_GATE, type Gate, gateTask, judge, replySchema } from "./src/gates.ts";
+import { FINAL_GATE, type Gate, gateTask, judge, replySchema, reviewer } from "./src/gates.ts";
 import { levelModel, unused } from "./src/levels.ts";
 import { type Claim, refusal } from "./src/ownership.ts";
 import {
@@ -373,7 +373,7 @@ async function reviewed(
 ): Promise<VerdictOf> {
 	const milestone = current(project)!;
 	for (let attempt = 1; ; attempt++) {
-		const name = `${milestone.id} ${gate} ${run}.${attempt}`;
+		const name = reviewer(milestone.id, gate, run, attempt);
 		const args = {
 			name,
 			task: gateTask(project, milestone, gate),

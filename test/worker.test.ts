@@ -138,6 +138,12 @@ const reaches = (project: ProjectId, wanted: (now: Project) => boolean) =>
 		return until(held.project, (now) => now !== undefined && wanted(now), within("the project", ctx));
 	});
 
+/** Stops `project`. The server ends subagents in a worker of its own here, which has none: `e2e.test.ts` ends real ones. */
+const stop = (project: ProjectId) =>
+	decide(project, (it, ctx) => it.stop({ note: "" }, ctx)).catch((error) =>
+		assert.match(String(error), /no conversation/),
+	);
+
 it("guides the main agent only while a project is active, and sends a milestone back on one objection", async () => {
 	await script("return 1");
 	assert.equal(h.sections().has("teamwork"), false);
@@ -155,7 +161,7 @@ it("guides the main agent only while a project is active, and sends a milestone 
 	assert.match(said, /"passed":\s*false/);
 	assert.match(said, /"roundsLeft":\s*2/);
 
-	await decide(project, (it, ctx) => it.stop({ note: "" }, ctx));
+	await stop(project);
 	await script("return 1");
 	assert.equal(h.sections().get("teamwork") ?? "", "");
 });
@@ -180,7 +186,7 @@ it("keeps workers to the paths they own, also from a script", async () => {
 	assert.match(said, /"free":\s*"wrote"/);
 	assert.equal(await readFile(join(folder, "a/x.txt"), "utf8"), "ann");
 	await assert.rejects(readFile(join(folder, "b.txt")), /ENOENT/);
-	await decide(project, (it, ctx) => it.stop({ note: "" }, ctx));
+	await stop(project);
 });
 
 it("holds an owner that still works to its paths after a stop, and frees them once it is done", async () => {
@@ -197,7 +203,7 @@ it("holds an owner that still works to its paths after a stop, and frees them on
 			return calls("codemode", { code: `${write("e/x.txt", "eve")}; ${write("outside.txt", "eve")}` });
 		},
 	);
-	await decide(project, (it, ctx) => it.stop({ note: "" }, ctx));
+	await stop(project);
 	const main = 'return await tools.write({ path: "e/x.txt", content: "main" })';
 	assert.match(await script(main), /belongs to eve/);
 	go.resolve();
@@ -220,7 +226,7 @@ it("takes an owner's paths from the folder it works in, whoever writes", async (
 	);
 	assert.match(said, /"hers":\s*"[^"]*belongs to fay/);
 	assert.match(said, /"other":\s*"wrote"/);
-	await decide(project, (it, ctx) => it.stop({ note: "" }, ctx));
+	await stop(project);
 });
 
 it("locks no owner out of its paths that an owner in another project has around them", async () => {
@@ -239,7 +245,7 @@ it("locks no owner out of its paths that an owner in another project has around 
 	);
 	assert.deepEqual((await readdir(join(folder, "lib"))).toSorted(), ["cleo.txt", "d"]);
 	assert.deepEqual(await readdir(join(folder, "lib/d")), ["dan.txt"]);
-	for (const project of [one, two]) await decide(project, (it, ctx) => it.stop({ note: "" }, ctx));
+	for (const project of [one, two]) await stop(project);
 });
 
 it("neither guides nor guards a session for a project that lives above it", async () => {
@@ -269,7 +275,7 @@ it("leaves no milestone in review when its submission is stopped", async () => {
 	const left = await reaches(project, ({ open }) => open === null);
 	const rounds = left.milestones[0]!.rounds.map(({ evidence, verdicts }) => [evidence, verdicts.length]);
 	assert.deepEqual([left.status, rounds], ["running", [["ran it", 0]]], "cut short, for good");
-	await decide(project, (it, ctx) => it.stop({ note: "" }, ctx));
+	await stop(project);
 });
 
 it("opens no submission again that ended before a stop and a resume", async () => {
@@ -282,14 +288,14 @@ it("opens no submission again that ended before a stop and a resume", async () =
 	const old = { run: 900_001, evidence: "before" };
 	await working((it, ctx) => it.openRound(old, ctx));
 	await working((it, ctx) => it.dropRound({ run: old.run }, ctx));
-	await decide(project, (it, ctx) => it.stop({ note: "" }, ctx));
+	await stop(project);
 	await decide(project, (it, ctx) => it.resume({ note: "" }, ctx));
 	await assert.rejects(
 		working((it, ctx) => it.openRound(old, ctx)),
 		/no longer counts/,
 	);
 	assert.equal((await reaches(project, () => true)).open, null);
-	await decide(project, (it, ctx) => it.stop({ note: "" }, ctx));
+	await stop(project);
 });
 
 it("lets no submission from before a stop go on after a resume, nor its verdicts count", async () => {
@@ -305,7 +311,7 @@ it("lets no submission from before a stop go on after a resume, nor its verdicts
 	while (seen.length < 3) await new Promise((resolve) => setTimeout(resolve, 20));
 	// The two verdicts are in.
 	await new Promise((resolve) => setTimeout(resolve, 1000));
-	await decide(project, (it, ctx) => it.stop({ note: "" }, ctx));
+	await stop(project);
 	await decide(project, (it, ctx) => it.resume({ note: "" }, ctx));
 	const again: string[] = [];
 	const pass: Step = ({ messages }) => {

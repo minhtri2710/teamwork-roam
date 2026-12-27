@@ -6,12 +6,15 @@ import {
 	defineFacet,
 	forbidden,
 	type Host,
+	idOf,
 	invalid,
 	isChordError,
 	type PiRoamPrincipal,
 	sessionOf,
+	ThingsList,
 	until,
 	type WorkspaceId,
+	withTicks,
 } from "@earendil-works/pi-roam/v1";
 import {
 	callerKey,
@@ -21,10 +24,11 @@ import {
 	thingServer,
 	WorkspaceKindOf,
 } from "@earendil-works/pi-roam/v1/server";
-import { SessionControl, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
+import { AgentKind, SessionControl, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { ProjectKind } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { teamworkPlugin } from "./plugin.ts";
+import { reviews } from "./src/gates.ts";
 import * as steps from "./src/project.ts";
 
 const State = teamworkPlugin.thingValue(ProjectKind, "state", {
@@ -71,7 +75,12 @@ export default defineFacet((host) => {
 				return null;
 			};
 			/** A person's decision: saved, then told to the session's main agent in their name. */
-			const decide = async (step: (project: steps.Project) => void, text: string, ctx: Ctx<PiRoamPrincipal>) => {
+			const decide = async (
+				step: (project: steps.Project) => void,
+				text: string,
+				ctx: Ctx<PiRoamPrincipal>,
+				heard?: (before: steps.Project) => Promise<void>,
+			) => {
 				// Living in the session itself, not coming down to it from above, where every session sees it.
 				const lives = (await until(given, () => true, ctx))[thing]?.depth === 0;
 				if (!lives || (await until(place, () => true, ctx)) !== SessionWorkspace.name)
@@ -106,8 +115,12 @@ export default defineFacet((host) => {
 					);
 					throw error;
 				}
+				await heard?.(before);
 				return null;
 			};
+			/** Ends the session's subagents that `which` names, also when the caller has left. */
+			const end = (which: (name: string) => boolean) =>
+				runtime.value.host.root((root) => stopSubagents(workspace, which, root), BACKGROUND_CONTEXT);
 			return {
 				project: () => state.value,
 				revise: (request, ctx) => agentStep((project) => steps.revise(project, request), ctx),
@@ -116,7 +129,11 @@ export default defineFacet((host) => {
 				halt: ({ status, reason }, ctx) => agentStep((project) => steps.halt(project, status, reason), ctx),
 				openRound: ({ run, evidence }, ctx) => change((project) => steps.openRound(project, run, evidence), ctx),
 				closeRound: ({ run, verdicts }, ctx) => change((project) => steps.closeRound(project, run, verdicts), ctx),
-				dropRound: ({ run }, ctx) => agentStep((project) => steps.dropRound(project, run), ctx),
+				dropRound: async ({ run }, ctx) => {
+					await change((project) => steps.dropRound(project, run), ctx);
+					await end((name) => reviews(name, run));
+					return null;
+				},
 				approve: ({ revision, note = "" }, ctx) =>
 					decide(
 						(project) => steps.approve(project, revision, note.trim()),
@@ -132,8 +149,14 @@ export default defineFacet((host) => {
 				stop: ({ note }, ctx) =>
 					decide(
 						steps.stop,
-						`I stopped the project. Stop its subagents and work no further on it. ${note}`.trim(),
+						`I stopped the project. Its reviewers and the owners of its paths are stopped; stop any other subagent that works on it, and work no further on it. ${note}`.trim(),
 						ctx,
+						// The agent first: a subagent's end is reported to it, and it must know why.
+						({ open, workers }) =>
+							end(
+								(name) =>
+									workers.some((one) => one.name === name) || (open !== null && reviews(name, open.run)),
+							),
 					),
 				resume: ({ note }, ctx) =>
 					decide(
@@ -149,6 +172,23 @@ export default defineFacet((host) => {
 		},
 	});
 });
+
+async function stopSubagents(
+	workspace: WorkspaceId,
+	which: (name: string) => boolean,
+	root: Ctx<PiRoamPrincipal>,
+): Promise<void> {
+	const { list } = await root.get(ThingsList, { workspace, kind: AgentKind.name, from: "" });
+	const row = (await until(list, () => true, root)).rows.findLast(({ hidden }) => !hidden);
+	if (row === undefined) return;
+	const agent = await root.get(AgentKind.contract, { workspace, thing: idOf(AgentKind, row)! });
+	const { rows } = await until(withTicks(agent, "read")!.subagents, () => true, root);
+	const session = await root.get(SessionControl, { session: sessionOf(workspace) });
+	const stopped = await Promise.allSettled(
+		rows.filter(({ name }) => which(name)).map(({ conversation }) => session.stop({ conversation }, root)),
+	);
+	for (const each of stopped) if (each.status === "rejected") throw each.reason;
+}
 
 /** Refuses a person who may not write to the session's agent: a decision speaks to it in their name. */
 async function maySend(workspace: WorkspaceId, ctx: Ctx<PiRoamPrincipal>): Promise<void> {

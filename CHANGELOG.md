@@ -28,6 +28,8 @@
 - Fixed: an owner's paths were taken from the folder of whoever wrote, so with a folder of its own its files were open to
   others and theirs closed. They start where the owner works now. While the session's agents aren't known, writes wait.
 - Fixed: a reviewer that added requirements in words to its reply ended the submission with an error.
+- **Stop** now ends the project's reviewers and the subagents that own its paths, also when you close the page
+  meanwhile. Other subagents go on. A submission that is stopped ends its reviewers too.
 
 ## [0.1.0]
 
