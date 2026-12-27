@@ -29,7 +29,8 @@ Utils plugin. You see it in the project before you approve, and the agent can't 
 at each submission. Without Utils, when it doesn't answer, or when the level has no model the session may use,
 reviewers run on the session agent's model, and the agent is told so.
 
-The project shows its status, milestones, each reviewer's verdict and who owns which paths. It survives a restart; a
+The project shows its status, milestones, each reviewer's verdict and who owns which paths. It survives a restart: a
+decision that one cut off reaches the agent once Pi runs again, unless the project changed since, and a
 review that was cut off starts its unfinished reviewers again. A reviewer that is ended five times before it can answer
 ends the submission: that is no FAIL and costs no round, and the agent can submit again.
 

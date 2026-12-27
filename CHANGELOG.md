@@ -21,6 +21,8 @@
   into owned paths that can't be resolved, and refused a subagent the paths it owns in a second project.
 - Fixed: owners in two projects whose paths overlap locked each other out. The one whose path is deeper has it now; of two
   with the same path, the first project's.
+- Fixed: an approval, a send-back, a stop or a resume that a restart of Pi cut off before the agent was told never reached
+  it, so an approved project ran without anyone working on it. The agent is told once Pi runs again, and only once.
 - Fixed: a reviewer that kept being ended before it could answer was started again without end. After five the submission
   ends, which is no FAIL and costs no round, and the agent can submit again.
 - Fixed: ruling out one shortcut made reviewers fail the work for others the person allowed.

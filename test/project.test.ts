@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import { type Gate, gateTask, integrityRule, judge } from "../src/gates.ts";
 import * as steps from "../src/project.ts";
+import { type Decision, stands } from "../src/untold.ts";
 
 const REQUEST: steps.Request = {
 	kind: "general",
@@ -45,6 +46,21 @@ it("refuses a request without an objective, a check, or with an id twice", () =>
 	assert.throws(bad({ requirements: [{ id: "R1", text: "x", check: " " }] }), /how it is checked/);
 	assert.throws(bad({ requirements: [REQUEST.requirements[0]!, REQUEST.requirements[0]!] }), /R1 is there twice/);
 	steps.checkRequest(REQUEST);
+});
+
+it("tells a decision left by a stopped server only when it was saved and nothing came after it", () => {
+	const left = { kind: "approve", revision: 2, note: "" } as Decision;
+	const project = draft();
+	assert.equal(stands(left, project), false, "never saved");
+	steps.revise(project, { ...REQUEST, objective: "Another" });
+	project.revision = 2;
+	assert.equal(stands(left, project), false, "the agent's own change took its number");
+	assert.equal(stands({ ...left, kind: "sendBack", note: "In French" }, project), false);
+	steps.approve(project, 2);
+	assert.equal(stands(left, project), true);
+	assert.equal(stands({ ...left, kind: "stop" }, project), false);
+	project.revision = 3;
+	assert.equal(stands(left, project), false, "something came after it");
 });
 
 it("starts no work before the approval of the request as it was read", () => {

@@ -3,17 +3,19 @@ import {
 	BACKGROUND_CONTEXT,
 	type Ctx,
 	callerKeyOf,
+	contribute,
 	defineFacet,
 	forbidden,
-	type Host,
 	idOf,
 	invalid,
 	isChordError,
 	type KindName,
 	type PiRoamPrincipal,
+	reportError,
 	sessionOf,
 	ThingsList,
 	until,
+	uuidv7,
 	type WorkspaceId,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
@@ -31,6 +33,7 @@ import { messages } from "./messages.ts";
 import { teamworkPlugin } from "./plugin.ts";
 import { endedBy } from "./src/gates.ts";
 import * as steps from "./src/project.ts";
+import { type Decision, serveUntold, stands, Untold } from "./src/untold.ts";
 
 const State = teamworkPlugin.thingValue(ProjectKind, "state", {
 	version: 2,
@@ -49,6 +52,26 @@ const BEFORE_LEVELS = {
 };
 
 export default defineFacet((host) => {
+	serveUntold(host);
+	contribute(host, teamworkPlugin.id("tell-left"), (self) => {
+		const runtime = self.registry(ServerRuntime);
+		self.onLive(async (live) => {
+			await runtime.value.host.root(async (root) => {
+				const left = Object.entries((await root.get(Untold, {})).decisions.value);
+				await Promise.all(
+					left.map(([id, decision]) =>
+						tellLeft(id, decision, root).catch((error) => {
+							// It stays there for the next start.
+							if (live.abortSignal?.aborted !== true)
+								reportError("teamwork: telling a decision left by a stopped server", error, live);
+						}),
+					),
+				);
+			}, live);
+		});
+	});
+	/** The decisions being saved, by project: the next waits, so that only one that is saved has an entry. */
+	const saving = new Map<ProjectId, Promise<unknown>>();
 	thingServer(host, ProjectKind, {
 		accepts: {
 			1: { state: { project: withoutLevel }, methods: { ...BEFORE_LEVELS, approve: AS_IS } },
@@ -60,6 +83,7 @@ export default defineFacet((host) => {
 			const runtime = self.registry(ServerRuntime);
 			const given = self.get(Gives, { workspace, callerKey: callerKeyOf(caller) }).answers;
 			const place = self.get(WorkspaceKindOf, { workspace }).kind;
+			const untold = self.get(Untold, {});
 			/** Applies `step` in one transaction; answers the project as it left it. */
 			const change = async (step: (project: steps.Project) => void, ctx: Ctx<PiRoamPrincipal>) => {
 				let after = steps.EMPTY;
@@ -77,6 +101,7 @@ export default defineFacet((host) => {
 			};
 			/** A person's decision: saved, then told to the session's main agent in their name. */
 			const decide = async (
+				kind: Decision["kind"],
 				step: (project: steps.Project) => void,
 				text: string,
 				ctx: Ctx<PiRoamPrincipal>,
@@ -88,15 +113,49 @@ export default defineFacet((host) => {
 					throw invalid("args", "teamwork: the project is in no session", {
 						message: messages.message("noSession"),
 					});
-				await maySend(workspace, ctx);
-				let before = steps.EMPTY;
-				const { revision } = await change((project) => {
-					before = JSON.parse(JSON.stringify(project));
-					step(project);
-				}, ctx);
+				const { person, name } = await maySend(workspace, ctx);
 				const { host } = runtime.value;
-				const told = () =>
-					tell(host, workspace, `${thing}:${revision}`, `[teamwork project ${thing}] ${text}`, ctx.principal);
+				// Not on the caller's context: one who leaves meanwhile can't tell whether it was saved or heard.
+				const asServer = <T>(act: (root: Ctx<PiRoamPrincipal>) => Promise<T>) => host.root(act, BACKGROUND_CONTEXT);
+				const id = uuidv7();
+				const drop = () => asServer((root) => untold.drop({ id }, root));
+				const save = async (root: Ctx<PiRoamPrincipal>): Promise<{ before: steps.Project; decision: Decision }> => {
+					const before: steps.Project = JSON.parse(JSON.stringify(state.value.value));
+					const next: steps.Project = JSON.parse(JSON.stringify(before));
+					// Before the entry: a decision that is refused must leave none.
+					step(next);
+					const decision = {
+						kind,
+						project: thing,
+						workspace,
+						revision: before.revision + 1,
+						note: next.note ?? "",
+						text: `[teamwork project ${thing}] ${text}`,
+						person,
+						name,
+					};
+					await untold.put({ id, decision }, root);
+					let saved = false;
+					await state.update((project) => {
+						saved = project.revision === before.revision;
+						return saved ? { ...next, revision: decision.revision } : project;
+					}, root);
+					// The project changed meanwhile: the entry must name the revision that is saved.
+					return saved ? { before, decision } : save(root);
+				};
+				const mine = (saving.get(thing) ?? Promise.resolve())
+					.catch(() => {})
+					.then(() => asServer(save))
+					.catch(async (error) => {
+						await drop();
+						throw error;
+					});
+				saving.set(thing, mine);
+				const { before, decision } = await mine.finally(() => {
+					if (saving.get(thing) === mine) saving.delete(thing);
+				});
+				const { revision } = decision;
+				const told = () => asServer((root) => tell(id, decision, root));
 				try {
 					await told().catch((error) => {
 						// A link that dropped can't tell whether it was heard. Sent again, a message that was is dropped as a repeat.
@@ -106,16 +165,16 @@ export default defineFacet((host) => {
 				} catch (error) {
 					// The agent heard nothing: taken back, so the person can decide again. The revision goes on: it names what
 					// the agent is told.
-					await host.root(
-						(root) =>
-							state.update(
-								(project) => (project.revision === revision ? { ...before, revision: revision + 1 } : project),
-								root,
-							),
-						BACKGROUND_CONTEXT,
+					await asServer((root) =>
+						state.update(
+							(project) => (project.revision === revision ? { ...before, revision: revision + 1 } : project),
+							root,
+						),
 					);
+					await drop();
 					throw error;
 				}
+				await drop();
 				await heard?.();
 				return null;
 			};
@@ -136,6 +195,7 @@ export default defineFacet((host) => {
 				},
 				approve: ({ revision, note = "" }, ctx) =>
 					decide(
+						"approve",
 						(project) => steps.approve(project, revision, note.trim()),
 						`I approve the request. Start. ${note}`.trim(),
 						ctx,
@@ -144,10 +204,11 @@ export default defineFacet((host) => {
 					if (note.trim() === "")
 						throw invalid("args", "teamwork: a note is needed", { message: messages.message("noteNeeded") });
 					const text = `I don't approve the request yet. Propose it again with this changed: ${note}`;
-					return decide((project) => steps.sendBack(project, revision, note), text, ctx);
+					return decide("sendBack", (project) => steps.sendBack(project, revision, note), text, ctx);
 				},
 				stop: ({ note }, ctx) =>
 					decide(
+						"stop",
 						steps.stop,
 						`I stopped the project. Its reviewers and the owners of its paths are stopped; stop any other subagent that works on it, and work no further on it. ${note}`.trim(),
 						ctx,
@@ -156,6 +217,7 @@ export default defineFacet((host) => {
 					),
 				resume: ({ note }, ctx) =>
 					decide(
+						"resume",
 						(project) => steps.resume(project, note.trim()),
 						`I resumed the project. Go on. ${note}`.trim(),
 						ctx,
@@ -198,7 +260,7 @@ async function stopSubagents(workspace: WorkspaceId, thing: ProjectId, root: Ctx
 }
 
 /** Refuses a person who may not write to the session's agent: a decision speaks to it in their name. */
-async function maySend(workspace: WorkspaceId, ctx: Ctx<PiRoamPrincipal>): Promise<void> {
+async function maySend(workspace: WorkspaceId, ctx: Ctx<PiRoamPrincipal>) {
 	const { principal } = ctx;
 	if (principal?.kind !== "person") throw forbidden("teamwork: only a person decides");
 	const access = await ctx.get(SessionAccess, { session: sessionOf(workspace), callerKey: callerKey(principal) });
@@ -207,24 +269,35 @@ async function maySend(workspace: WorkspaceId, ctx: Ctx<PiRoamPrincipal>): Promi
 		throw forbidden("teamwork: you may not write to this session's agent", {
 			message: messages.message("mayNotSend"),
 		});
+	return principal;
 }
 
+/** Tells the session's main agent of a decision, as the person's message; a repeat of `id` is dropped. */
 async function tell(
-	host: Pick<Host<PiRoamPrincipal>, "root">,
-	workspace: WorkspaceId,
-	requestId: string,
-	text: string,
-	principal: PiRoamPrincipal | undefined,
+	id: string,
+	{ workspace, text, person, name }: Decision,
+	root: Ctx<PiRoamPrincipal>,
 ): Promise<void> {
-	if (principal?.kind !== "person") return;
-	const author = { kind: "person", person: principal.person, name: principal.name } as const;
-	await host.root(
-		async (root) =>
-			(await root.get(SessionControl, { session: sessionOf(workspace) })).send(
-				{ text, author, requestId, whenBusy: "steer" },
-				root,
-			),
-		// Not on the caller's context: one who leaves meanwhile can't tell whether it was heard.
-		BACKGROUND_CONTEXT,
-	);
+	const session = await root.get(SessionControl, { session: sessionOf(workspace) });
+	await session.send({ text, author: { kind: "person", person, name }, requestId: id, whenBusy: "steer" }, root);
+}
+
+/** Tells a decision that a server left untold when it stopped, unless it was never saved or the project moved on. */
+async function tellLeft(id: string, decision: Decision, root: Ctx<PiRoamPrincipal>): Promise<void> {
+	const { workspace } = decision;
+	const rowsOf = async () => {
+		const { list } = await root.get(ThingsList, { workspace, kind: ProjectKind.name, from: "" });
+		return (await until(list, () => true, root)).rows;
+	};
+	const rows = await rowsOf().catch((error) => {
+		// Its session was removed.
+		if (isChordError(error, "forbidden")) return [];
+		throw error;
+	});
+	const row = rows.find(({ thing }) => thing === decision.project);
+	if (row !== undefined) {
+		const held = await root.get(ProjectKind.contract, { workspace, thing: idOf(ProjectKind, row)! });
+		if (stands(decision, withTicks(held, "read")!.project.value)) await tell(id, decision, root);
+	}
+	await (await root.get(Untold, {})).drop({ id }, root);
 }

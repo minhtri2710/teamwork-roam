@@ -1,6 +1,10 @@
 // A person's decisions on a real server: which session hears of one, what is left when its agent could not be told, and
 // what a note comes to.
 import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { after, afterEach, before, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
@@ -176,6 +180,74 @@ it("takes back a decision that could not be sent, and tells the next one", async
 		await until(it.project, (now) => now.status === "running", within("the approval", ctx));
 	});
 	assert.equal(await told(project), 1);
+});
+
+/** `press` on a server that stops with its message to the agent on the way (`before` or `after` it was heard), then `start`. */
+async function cutOff(
+	project: ProjectId,
+	point: "before" | "after",
+	press: Press,
+	start: () => Promise<TestServer> = () => t.restart(context),
+): Promise<void> {
+	const reached = Promise.withResolvers<void>();
+	sendsThrough(async (send) => {
+		if (point === "after") await send();
+		reached.resolve();
+		return new Promise(() => {});
+	});
+	const pressed = asOwner(project, press).catch(() => {});
+	await reached.promise;
+	t = await start();
+	await pressed;
+}
+type Press = (held: Decider, ctx: Ctx<PiRoamPrincipal>) => Promise<unknown>;
+const approve: Press = (it, ctx) => it.approve({ revision: 1 }, ctx);
+const stop: Press = (it, ctx) => it.stop({ note: "" }, ctx);
+
+const DECISIONS: readonly (readonly [name: string, before: readonly Press[], press: Press, status: string])[] = [
+	["an approval", [], approve, "running"],
+	["a send-back", [], (it, ctx) => it.sendBack({ revision: 1, note: "In French" }, ctx), "draft"],
+	["a stop", [approve], stop, "stopped"],
+	["a resume", [approve, stop], (it, ctx) => it.resume({ note: "" }, ctx), "running"],
+];
+for (const [name, before, press, status] of DECISIONS)
+	for (const point of ["before", "after"] as const)
+		it(`tells the agent once of ${name} that a restart cut off right ${point} the send`, async () => {
+			const project = await projectIn(session);
+			for (const one of before) await asOwner(project, one);
+			await cutOff(project, point, press);
+			for (let i = 0; i < 50 && (await told(project)) <= before.length; i++) await sleep(100, context);
+			await settled();
+			assert.equal(await told(project), before.length + 1);
+			t = await t.restart(context);
+			await settled();
+			assert.equal(await told(project), before.length + 1);
+			assert.equal(await asOwner(project, async (it) => it.project.value.status), status);
+		});
+
+/** The last version that keeps no decision to be told. */
+const BEFORE_UNTOLD = "1c4685f";
+const known = spawnSync("git", ["-C", ROOT, "cat-file", "-e", `${BEFORE_UNTOLD}^{commit}`]).status === 0;
+
+it("leaves a stop to be told that an older version takes for no approval", { skip: !known }, async () => {
+	const old = mkdtempSync(join(tmpdir(), "teamwork-old-"));
+	const files = execFileSync("git", ["-C", ROOT, "archive", BEFORE_UNTOLD], { maxBuffer: 2 ** 28 });
+	execFileSync("tar", ["-x", "-C", old], { input: files });
+	symlinkSync(join(ROOT, "node_modules"), join(old, "node_modules"));
+	const project = await projectIn(session);
+	await asOwner(project, approve);
+	const now = t;
+	const on = (plugin: string, from: TestServer) => async () => {
+		await from.stop(context);
+		return testServer({ plugins: [plugin], dataDir: now.dataDir }, context);
+	};
+	await cutOff(project, "before", stop, on(old, now));
+	await sleep(1500, context);
+	assert.equal(await told(project), 1);
+	assert.equal(await asOwner(project, async (it) => it.project.value.status), "stopped");
+	assert.deepEqual(t.errors, []);
+	t = await on(ROOT, t)();
+	rmSync(old, { recursive: true, force: true });
 });
 
 it("keeps and tells the agent the note an approval came with", async () => {
