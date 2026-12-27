@@ -37,7 +37,7 @@
   the project: one that starts later, or goes on after a restart, is ended as well, and **Stop** can be chosen again.
 - Fixed: an owner that also owns paths in a running project lost those of a blocked or failed one while it still worked.
 - Fixed: a reviewer that Pi ended while a session opened again counted as an objection. It is started again now.
-- After **Approve** the chat says what you approved, as "Approved: Greeter (3 requirements).", without the project's id.
+- What you decide stands in the chat in plain words, as "Approved: Greeter (3 requirements).", without the project's id.
 
 ## [0.1.0]
 

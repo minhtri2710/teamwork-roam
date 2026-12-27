@@ -121,6 +121,9 @@ function sendsThrough(by: (send: () => Promise<unknown>) => Promise<unknown>): v
 let restore = () => {};
 afterEach(() => restore());
 
+/** How each decision on project NAME begins. */
+const SAID = ["Approved: NAME (1 requirement).", "Not approved yet: NAME.", "Stopped: NAME.", "Resumed: NAME."];
+
 /** How often the session's agent was told of a decision on `project`. */
 async function told(project: ProjectId): Promise<number> {
 	return (await t.client(owner, context)).root(async (ctx) => {
@@ -131,12 +134,9 @@ async function told(project: ProjectId): Promise<number> {
 		const feed = await ctx.get(AgentConversation, { session: sessionOf(session), conversation: main });
 		const { items } = await withTicks(feed, "read")!.entries({ limit: 100, order: "descending" }, ctx);
 		const text = JSON.stringify(items);
-		return (
-			text.split(`[teamwork project ${project}]`).length -
-			1 +
-			text.split(`Approved: ${names.get(project)} (1 requirement). Start.`).length -
-			1
-		);
+		assert.ok(!text.includes(project), "a person reads it: no id");
+		const name = names.get(project);
+		return SAID.reduce((sum, said) => sum + text.split(said.replace("NAME", name!)).length - 1, 0);
 	}, context);
 }
 const settled = () => sleep(300, context);

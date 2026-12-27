@@ -103,8 +103,8 @@ export default defineFacet((host) => {
 			const decide = async (
 				kind: Decision["kind"],
 				step: (project: steps.Project) => void,
-				/** With a function, from the project as decided and its name. */
-				text: string | ((project: steps.Project, name: string) => string),
+				/** From the project's name and the project as decided. People read it too, so it names no id. */
+				text: (name: string, project: steps.Project) => string,
 				ctx: Ctx<PiRoamPrincipal>,
 				heard?: () => Promise<void>,
 			) => {
@@ -137,8 +137,7 @@ export default defineFacet((host) => {
 						workspace,
 						revision: before.revision + 1,
 						note: next.note ?? "",
-						text:
-							typeof text === "string" ? `[teamwork project ${thing}] ${text}` : text(next, await nameOf(root)),
+						text: text(await nameOf(root), next).trim(),
 						person,
 						name,
 					};
@@ -205,23 +204,25 @@ export default defineFacet((host) => {
 					decide(
 						"approve",
 						(project) => steps.approve(project, revision, note.trim()),
-						({ request: { requirements } }, name) => {
+						(project, { request: { requirements } }) => {
 							const size = requirements.length === 1 ? "1 requirement" : `${requirements.length} requirements`;
-							return `Approved: ${name} (${size}). Start. ${note}`.trim();
+							return `Approved: ${project} (${size}). Start. ${note}`;
 						},
 						ctx,
 					),
 				sendBack: ({ revision, note }, ctx) => {
 					if (note.trim() === "")
 						throw invalid("args", "teamwork: a note is needed", { message: messages.message("noteNeeded") });
-					const text = `I don't approve the request yet. Propose it again with this changed: ${note}`;
+					const text = (project: string) =>
+						`Not approved yet: ${project}. Propose the request again with this changed: ${note}`;
 					return decide("sendBack", (project) => steps.sendBack(project, revision, note), text, ctx);
 				},
 				stop: ({ note }, ctx) =>
 					decide(
 						"stop",
 						steps.stop,
-						`I stopped the project. Its reviewers and the owners of its paths are stopped; stop any other subagent that works on it, and work no further on it. ${note}`.trim(),
+						(project) =>
+							`Stopped: ${project}. Its reviewers and the owners of its paths are stopped; stop any other subagent that works on it, and work no further on it. ${note}`,
 						ctx,
 						// The agent first: a subagent's end is reported to it, and it must know why.
 						end,
@@ -230,7 +231,7 @@ export default defineFacet((host) => {
 					decide(
 						"resume",
 						(project) => steps.resume(project, note.trim()),
-						`I resumed the project. Go on. ${note}`.trim(),
+						(project) => `Resumed: ${project}. Go on. ${note}`,
 						ctx,
 					),
 			};
