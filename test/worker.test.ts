@@ -215,6 +215,51 @@ it("holds an owner that still works to its paths after a stop, and frees them on
 	assert.equal(await readFile(join(folder, "e/x.txt"), "utf8"), "main");
 });
 
+it("frees an owner's paths once it was stopped, archived or failed, if it never started, and after a restart", async () => {
+	const project = await running("Halted");
+	const names = ["halted", "shelved", "failing", "restarted"];
+	const ends = new Map(names.map((name) => [name, Promise.withResolvers<unknown>()]));
+	const work: Step = ({ messages }, options) => {
+		const end = ends.get(/WORK (\w+)/.exec(asked(messages))?.[1] ?? "");
+		if (end === undefined) return fauxAssistantMessage("ok");
+		const cut = new Promise((_, reject) =>
+			options?.signal?.addEventListener("abort", () => reject(new Error("cut off"))),
+		);
+		return Promise.race([end.promise, cut]);
+	};
+	const workers = [...names, "absent"].map((name) => ({ name, paths: [name] }));
+	await script(
+		`await ${T}own({ project: "${project}", workers: ${JSON.stringify(workers)} });
+		for (const name of ${JSON.stringify(names)}) await ${SPAWN}({ name, task: "WORK " + name });
+		await ${T}halt({ project: "${project}", status: "blocked", reason: "Needs a key" });`,
+		work,
+	);
+	const write = async (name: string) =>
+		script(
+			`try { await tools.write({ path: "${name}/x.txt", content: "main" }); return "wrote"; } catch (error) { return String(error); }`,
+			work,
+		);
+	const freed = async (name: string) => {
+		for (let i = 0; i < 50 && !(await write(name)).includes("wrote"); i++)
+			await new Promise((resolve) => setTimeout(resolve, 50));
+		assert.match(await write(name), /wrote/, name);
+	};
+	await freed("absent");
+	for (const name of names) assert.match(await write(name), new RegExp(`belongs to ${name}, which still works`));
+
+	const STOP = "tools.pi__subagents__tools__stop";
+	await script(`await ${STOP}({ name: "halted" }); await ${STOP}({ name: "shelved", archive: true });`, work);
+	ends.get("failing")!.resolve(fauxAssistantMessage("", { stopReason: "error", errorMessage: "No such model" }));
+	for (const name of ["halted", "shelved", "failing"]) await freed(name);
+
+	await h.restart(context);
+	await h.harness(context);
+	assert.match(await write("restarted"), /belongs to restarted, which still works/);
+	ends.get("restarted")!.resolve(fauxAssistantMessage("ok"));
+	await freed("restarted");
+	await stop(project);
+});
+
 it("takes an owner's paths from the folder it works in, whoever writes", async () => {
 	const project = await running("Elsewhere");
 	await mkdir(join(folder, "sub"));

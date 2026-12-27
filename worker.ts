@@ -130,7 +130,7 @@ export default defineFacet((host, self) => {
 								const from = await open?.location(at ?? known.main, context);
 								if (from !== undefined && from.machine !== location!.machine) continue;
 								const own = from && (await open?.env(from, context));
-								claims.push({ ...worker, ...(own && { env: own }) });
+								claims.push({ ...worker, running, ...(own && { env: own }) });
 							}
 							const block = await refusal(claims, known.conversations.get(key)?.name, path, env, context);
 							return block === undefined ? undefined : { block };
