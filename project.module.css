@@ -5,3 +5,18 @@
 	overflow-wrap: anywhere;
 	padding: 16px;
 }
+
+.decision {
+	align-self: stretch;
+}
+
+.stop {
+	margin-inline-start: auto;
+}
+
+/* The room a finger needs. */
+@media (pointer: coarse) {
+	.decision button {
+		min-block-size: 44px;
+	}
+}

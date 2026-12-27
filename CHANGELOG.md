@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+- An approved project shows its milestones, with what the reviewers said, before its request: the current one first, the
+  passed ones last.
+- The note's field is as wide as the page.
+- The keyboard goes on from the project's state when the button pressed is gone, as after **Approve**.
+- A double press on **Approve** or **Resume** no longer stops the project, nor one on **Stop** resumes it: Stop has a
+  place of its own, and for 0.8 seconds after the buttons changed they take no press.
+- On a touch screen the buttons are at least 44 pixels high.
 - New: a request can name a level (easy, medium, hard) for its reviewers. Their model comes from the Utils plugin's
   levels at each submission; without one they run on the session agent's model, as before.
 - Going back to an older version: once that meets one project saved by this one, it refuses all projects, new ones too.
