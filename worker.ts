@@ -72,6 +72,8 @@ const ASK = agentTool(Workspace.name, "ask");
 
 /** What a reviewer gets: reading and commands. No edit or write, none of the project's tools. */
 const REVIEW_TOOLS = ["read", "bash", "codemode"];
+/** Reviewers a gate gets in one submission when each is ended before it answers, by restarts or from outside. */
+const ATTEMPTS = 5;
 
 export default defineFacet((host, self) => {
 	thingTools(self, ProjectKind, {
@@ -413,7 +415,7 @@ async function review(
 
 /**
  * One gate: a fresh subagent's reply. One a restart cut off, or an update that words its task anew, is stopped and
- * started again under another name.
+ * started again under another name, `ATTEMPTS` in all: then the submission ends without a verdict, at no cost in rounds.
  */
 async function reviewed(
 	project: Project,
@@ -424,7 +426,7 @@ async function reviewed(
 	context: Context,
 ): Promise<VerdictOf> {
 	const milestone = current(project)!;
-	for (let attempt = 1; ; attempt++) {
+	for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
 		const name = reviewer(milestone.id, gate, run, attempt);
 		const args = {
 			name,
@@ -448,4 +450,8 @@ async function reviewed(
 		}
 		await api.executeTool(STOP, { name, archive: true }, context, { key: `${gate}-${attempt}-stop` });
 	}
+	throw new Error(
+		`teamwork: the ${gate} was ended ${ATTEMPTS} times before it could answer, so this submission ended without a verdict. ` +
+			"That says nothing about the work and costs no round: submit again. If it happens again, tell the person.",
+	);
 }

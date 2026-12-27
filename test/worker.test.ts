@@ -471,6 +471,43 @@ it("lets no submission from before a stop go on after a resume, nor its verdicts
 	assert.deepEqual([...new Set(said)], ["after the resume"]);
 });
 
+it("gives a gate five reviewers that are ended from outside, then ends the submission, which can be sent again", async () => {
+	const project = await running("Attempts");
+	const submit = `return await ${T}submit({ project: "${project}", evidence: "ran it" })`;
+	const { durable } = await h.harness(context);
+	const names = new Set<string>();
+	let over = false;
+	const ending = (async () => {
+		while (!over) {
+			for (const status of ["running", "completing"] as const) {
+				const { items } = await durable.commit((tx) => tx.scanTasks({ status }, 200), context);
+				for (const { id, kind } of items) if (/anchor/.test(kind)) await durable.abortTask(id, context);
+			}
+			await new Promise((done) => setTimeout(done, 20));
+		}
+	})();
+	const said = await script(submit, async ({ messages }, options) => {
+		const gate = gateOf(messages);
+		if (gate === undefined) return fauxAssistantMessage("ok");
+		names.add(JSON.stringify(messages.length) + gate + names.size);
+		// Without a limit it would never end.
+		if (names.size > 40) return verdict(true, "fine");
+		await new Promise<void>((done) => options?.signal?.addEventListener("abort", () => done(), { once: true }));
+		return fauxAssistantMessage("late");
+	});
+	over = true;
+	await ending;
+	assert.match(said, /was ended 5 times before it could answer/);
+	const { milestones, status } = await reaches(project, ({ open }) => open === null);
+	assert.deepEqual(
+		[status, milestones[0]!.allowed - milestones[0]!.rounds.length, milestones[0]!.rounds.map((one) => one.verdicts)],
+		["running", 3, [[]]],
+	);
+	const pass: Step = ({ messages }) =>
+		gateOf(messages) === undefined ? fauxAssistantMessage("ok") : verdict(true, "fine");
+	assert.match(await script(submit, pass), /"passed":\s*true/);
+});
+
 it("finishes a review that a restart cut off, as the same round", async () => {
 	const project = await running("Restarted");
 	const seen: string[] = [];

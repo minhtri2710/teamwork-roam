@@ -21,6 +21,8 @@
   into owned paths that can't be resolved, and refused a subagent the paths it owns in a second project.
 - Fixed: owners in two projects whose paths overlap locked each other out. The one whose path is deeper has it now; of two
   with the same path, the first project's.
+- Fixed: a reviewer that kept being ended before it could answer was started again without end. After five the submission
+  ends, which is no FAIL and costs no round, and the agent can submit again.
 - Fixed: ruling out one shortcut made reviewers fail the work for others the person allowed.
 - Fixed: a note typed before **Approve** was thrown away; the agent gets it now.
 - Fixed: a stopped, blocked or failed project let everyone into its owners' paths at once, and its owners out of them,
