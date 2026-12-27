@@ -80,3 +80,8 @@ it("refuses a write while it can't tell where another's paths lead", async () =>
 	const lost = [{ name: "ben", paths: ["src/a/dangling.ts"] }];
 	assert.match((await refusal(lost, undefined, "nowhere", env, context)) ?? "", /can't tell where ben's/);
 });
+
+it("lets an owner write its other paths while one of them leads nowhere", async () => {
+	const lost = [{ name: "ann", paths: ["src/a/dangling.ts", "docs"] }];
+	assert.equal(await refusal(lost, "ann", "docs/x.md", env, context), undefined);
+});
