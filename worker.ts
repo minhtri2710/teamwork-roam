@@ -387,9 +387,11 @@ async function reviewed(
 			if (String(error).includes("already made with another tool or other arguments")) return undefined;
 			throw error;
 		});
-		if (done !== undefined && !done.diagnostics.some(({ code }) => code === "interrupted")) {
+		const answer = done?.structuredOutput as { result?: unknown; error?: unknown } | undefined;
+		// Pi ends a subagent it doesn't know yet as a session opens, also one started then; told by its words alone.
+		const orphaned = answer?.error === "It ended without an answer (aborted).";
+		if (done !== undefined && !orphaned && !done.diagnostics.some(({ code }) => code === "interrupted")) {
 			const error = done.isError ? done.diagnostics.map(({ message }) => message).join(" ") : undefined;
-			const answer = done.structuredOutput as { result?: unknown; error?: unknown } | undefined;
 			return judge(project, gate, answer ?? (error === undefined ? undefined : { error }));
 		}
 		await api.executeTool(STOP, { name, archive: true }, context, { key: `${gate}-${attempt}-stop` });
