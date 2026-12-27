@@ -9,6 +9,7 @@ import {
 	idOf,
 	invalid,
 	isChordError,
+	type KindName,
 	type PiRoamPrincipal,
 	sessionOf,
 	ThingsList,
@@ -25,10 +26,10 @@ import {
 	WorkspaceKindOf,
 } from "@earendil-works/pi-roam/v1/server";
 import { AgentKind, SessionControl, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
-import { ProjectKind } from "./contract.ts";
+import { type ProjectId, ProjectKind } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { teamworkPlugin } from "./plugin.ts";
-import { reviews } from "./src/gates.ts";
+import { endedBy } from "./src/gates.ts";
 import * as steps from "./src/project.ts";
 
 const State = teamworkPlugin.thingValue(ProjectKind, "state", {
@@ -79,7 +80,7 @@ export default defineFacet((host) => {
 				step: (project: steps.Project) => void,
 				text: string,
 				ctx: Ctx<PiRoamPrincipal>,
-				heard?: (before: steps.Project) => Promise<void>,
+				heard?: () => Promise<void>,
 			) => {
 				// Living in the session itself, not coming down to it from above, where every session sees it.
 				const lives = (await until(given, () => true, ctx))[thing]?.depth === 0;
@@ -115,12 +116,11 @@ export default defineFacet((host) => {
 					);
 					throw error;
 				}
-				await heard?.(before);
+				await heard?.();
 				return null;
 			};
-			/** Ends the session's subagents that `which` names, also when the caller has left. */
-			const end = (which: (name: string) => boolean) =>
-				runtime.value.host.root((root) => stopSubagents(workspace, which, root), BACKGROUND_CONTEXT);
+			/** Ends the subagents whose project or submission was stopped, also when the caller has left. */
+			const end = () => runtime.value.host.root((root) => stopSubagents(workspace, thing, root), BACKGROUND_CONTEXT);
 			return {
 				project: () => state.value,
 				revise: (request, ctx) => agentStep((project) => steps.revise(project, request), ctx),
@@ -131,7 +131,7 @@ export default defineFacet((host) => {
 				closeRound: ({ run, verdicts }, ctx) => change((project) => steps.closeRound(project, run, verdicts), ctx),
 				dropRound: async ({ run }, ctx) => {
 					await change((project) => steps.dropRound(project, run), ctx);
-					await end((name) => reviews(name, run));
+					await end();
 					return null;
 				},
 				approve: ({ revision, note = "" }, ctx) =>
@@ -152,11 +152,7 @@ export default defineFacet((host) => {
 						`I stopped the project. Its reviewers and the owners of its paths are stopped; stop any other subagent that works on it, and work no further on it. ${note}`.trim(),
 						ctx,
 						// The agent first: a subagent's end is reported to it, and it must know why.
-						({ open, workers }) =>
-							end(
-								(name) =>
-									workers.some((one) => one.name === name) || (open !== null && reviews(name, open.run)),
-							),
+						end,
 					),
 				resume: ({ note }, ctx) =>
 					decide(
@@ -173,19 +169,30 @@ export default defineFacet((host) => {
 	});
 });
 
-async function stopSubagents(
-	workspace: WorkspaceId,
-	which: (name: string) => boolean,
-	root: Ctx<PiRoamPrincipal>,
-): Promise<void> {
-	const { list } = await root.get(ThingsList, { workspace, kind: AgentKind.name, from: "" });
-	const row = (await until(list, () => true, root)).rows.findLast(({ hidden }) => !hidden);
+/** Ends those of project `thing` that work now; the session's worker (`worker.ts`) lets none that comes later do anything. */
+async function stopSubagents(workspace: WorkspaceId, thing: ProjectId, root: Ctx<PiRoamPrincipal>): Promise<void> {
+	const shown = async (kind: KindName) => {
+		const { list } = await root.get(ThingsList, { workspace, kind, from: "" });
+		return (await until(list, () => true, root)).rows;
+	};
+	const row = (await shown(AgentKind.name)).findLast(({ hidden }) => !hidden);
 	if (row === undefined) return;
+	const projects: steps.Project[] = [];
+	const own: steps.Project[] = [];
+	for (const one of await shown(ProjectKind.name)) {
+		if (one.from !== null) continue;
+		const project = await root.get(ProjectKind.contract, { workspace, thing: idOf(ProjectKind, one)! });
+		const now = withTicks(project, "read")!.project.value;
+		projects.push(now);
+		if (one.thing === thing) own.push(now);
+	}
 	const agent = await root.get(AgentKind.contract, { workspace, thing: idOf(AgentKind, row)! });
 	const { rows } = await until(withTicks(agent, "read")!.subagents, () => true, root);
 	const session = await root.get(SessionControl, { session: sessionOf(workspace) });
 	const stopped = await Promise.allSettled(
-		rows.filter(({ name }) => which(name)).map(({ conversation }) => session.stop({ conversation }, root)),
+		rows
+			.filter(({ name }) => endedBy(own, name) !== undefined && endedBy(projects, name) !== undefined)
+			.map(({ conversation }) => session.stop({ conversation }, root)),
 	);
 	for (const each of stopped) if (each.status === "rejected") throw each.reason;
 }

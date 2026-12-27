@@ -189,8 +189,8 @@ it("keeps workers to the paths they own, also from a script", async () => {
 	await stop(project);
 });
 
-it("holds an owner that still works to its paths after a stop, and frees them once it is done", async () => {
-	const project = await running("Stopped");
+it("holds an owner that still works to its paths after a halt, and frees them once it is done", async () => {
+	const project = await running("Waiting");
 	const go = Promise.withResolvers<void>();
 	const write = (path: string, content: string) =>
 		`try { await tools.write({ path: "${path}", content: "${content}" }) } catch {}`;
@@ -203,7 +203,7 @@ it("holds an owner that still works to its paths after a stop, and frees them on
 			return calls("codemode", { code: `${write("e/x.txt", "eve")}; ${write("outside.txt", "eve")}` });
 		},
 	);
-	await stop(project);
+	await script(`await ${T}halt({ project: "${project}", status: "blocked", reason: "Needs a key" })`);
 	const main = 'return await tools.write({ path: "e/x.txt", content: "main" })';
 	assert.match(await script(main), /belongs to eve/);
 	go.resolve();
@@ -213,6 +213,78 @@ it("holds an owner that still works to its paths after a stop, and frees them on
 	await assert.rejects(readFile(join(folder, "outside.txt")), /ENOENT/);
 	assert.doesNotMatch(await script(main), /belongs to eve/);
 	assert.equal(await readFile(join(folder, "e/x.txt"), "utf8"), "main");
+	await stop(project);
+});
+
+/** How often each named agent asked its model, by `I am <name>` in its task; it answers once `go` lets it. */
+function counted(go: Promise<unknown>, asks: Map<string, number>): Step {
+	return async ({ messages }, options) => {
+		if (isMain(messages)) return fauxAssistantMessage("ok");
+		const name = /I am (\w+)/.exec(JSON.stringify(messages))?.[1] ?? "other";
+		asks.set(name, (asks.get(name) ?? 0) + 1);
+		const cut = new Promise((_, reject) =>
+			options?.signal?.addEventListener("abort", () => reject(new Error("cut off"))),
+		);
+		await Promise.race([go, cut]);
+		if (messages.at(-1)?.role !== "user") return fauxAssistantMessage("ok");
+		return calls("codemode", { code: `await tools.write({ path: "late/${name}.txt", content: "x" })` });
+	};
+}
+const settled = () => new Promise((resolve) => setTimeout(resolve, 1500));
+const late = async () => (await readdir(join(folder, "late")).catch(() => [])).toSorted();
+
+it("lets a stopped project's owner do nothing more, also after a restart or spawned late, and nobody else", async () => {
+	const [project, other] = [await running("Ends"), await running("Goes on")];
+	const go = Promise.withResolvers<void>();
+	const asks = new Map<string, number>();
+	const step = counted(go.promise, asks);
+	const owners = (names: string[]) => JSON.stringify(names.map((name) => ({ name, paths: [`late/${name}.txt`] })));
+	await script(
+		`await ${T}own({ project: "${project}", workers: ${owners(["gil", "hal", "ida"])} });
+		await ${T}own({ project: "${other}", workers: ${JSON.stringify([{ name: "ida", paths: ["late"] }])} });
+		for (const name of ["gil", "ida", "joe"]) await ${SPAWN}({ name, task: "I am " + name });`,
+		step,
+	);
+	while (asks.size < 3) await new Promise((resolve) => setTimeout(resolve, 20));
+	await stop(project);
+	const said = await script(
+		`try { await ${SPAWN}({ name: "hal", task: "I am hal" }); return "spawned"; } catch (error) { return String(error); }`,
+		step,
+	);
+	assert.match(said, /person stopped/);
+	asks.clear();
+	answersWith(step);
+	await h.restart(context);
+	await h.harness(context);
+	go.resolve();
+	await settled();
+	assert.deepEqual([asks.has("gil"), asks.has("hal"), asks.has("ida"), asks.has("joe")], [false, false, true, true]);
+	assert.deepEqual(await late(), ["ida.txt"]);
+
+	await decide(project, (it, ctx) => it.resume({ note: "" }, ctx));
+	await script(`await tools.pi__subagents__tools__send({ to: "gil", message: "I am gil, go on" });`, step);
+	await settled();
+	assert.deepEqual(await late(), ["gil.txt", "ida.txt"], "it works again once the project does");
+	for (const one of [project, other]) await stop(one);
+});
+
+it("starts no Success Auditor for a project that was stopped, and ends its reviewers", async () => {
+	const project = await running("Audited");
+	const go = Promise.withResolvers<void>();
+	const asked: string[] = [];
+	script(`return await ${T}submit({ project: "${project}", evidence: "ran it" })`, async ({ messages }) => {
+		const gate = gateOf(messages) ?? "none";
+		asked.push(gate);
+		if (gate === "auditor") await go.promise;
+		return verdict(true, "checked");
+	}).catch(() => {});
+	while (asked.length < 3) await new Promise((resolve) => setTimeout(resolve, 20));
+	await stop(project);
+	go.resolve();
+	await settled();
+	assert.equal(asked.includes("success-auditor"), false);
+	const left = await reaches(project, () => true);
+	assert.deepEqual([left.status, left.open], ["stopped", null]);
 });
 
 it("frees an owner's paths once it was stopped, archived or failed, if it never started, and after a restart", async () => {

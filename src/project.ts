@@ -243,7 +243,8 @@ export function halt(project: Project, status: "blocked" | "failed", reason: str
 }
 
 export function stop(project: Project): void {
-	only(project, "a stop", "running", "blocked");
+	// Again too: what still works of it is ended then.
+	only(project, "a stop", "running", "blocked", "stopped");
 	project.status = "stopped";
 	project.reason = null;
 	cutShort(project);

@@ -68,6 +68,9 @@ it("sends the note typed with an approval along", async () => {
 	const { status, note } = await stored(made);
 	assert.deepEqual([status, note], ["running", "Use French"]);
 	await page.loaded();
+	await page.user.click(page.screen.getByRole("button", { name: "Stop" }));
+	await waitFor(() => assert.deepEqual(steps(), ["resume", "stop"]));
+	await page.loaded();
 });
 
 it("shows why a project is blocked, each gate's verdict and the workers, and offers to resume it", async () => {

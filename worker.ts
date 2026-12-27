@@ -4,6 +4,7 @@
 import {
 	agentTool,
 	arr,
+	BACKGROUND_CONTEXT,
 	bool,
 	type Ctx,
 	contribute,
@@ -14,6 +15,7 @@ import {
 	obj,
 	opt,
 	type PiRoamPrincipal,
+	reportError,
 	str,
 	Workspace,
 	withTicks,
@@ -25,7 +27,14 @@ import {
 	type ModelChoice,
 } from "@earendil-works/pi-roam/v1/harness";
 import { SubagentToolsKind } from "@earendil-works/pi-roam/v1/subagents";
-import { chord, hook, LiveDoc, type ToolExecutionApi, ToolTask } from "@earendil-works/pi-roam/v1/worker";
+import {
+	chord,
+	GenerationTask,
+	hook,
+	LiveDoc,
+	type ToolExecutionApi,
+	ToolTask,
+} from "@earendil-works/pi-roam/v1/worker";
 import {
 	answered,
 	defineTool,
@@ -39,7 +48,7 @@ import {
 } from "@earendil-works/pi-roam/v1/worker/harness";
 import { HALT, ProjectId, ProjectKind, Workers } from "./contract.ts";
 import { teamworkPlugin } from "./plugin.ts";
-import { FINAL_GATE, type Gate, gateTask, judge, replySchema, reviewer } from "./src/gates.ts";
+import { endedBy, FINAL_GATE, type Gate, gateTask, judge, replySchema, reviewer } from "./src/gates.ts";
 import { levelModel, unused } from "./src/levels.ts";
 import { type Claim, refusal } from "./src/ownership.ts";
 import {
@@ -56,6 +65,7 @@ import {
 
 const tool = (verb: string) => agentTool(ProjectKind.name, verb);
 const SPAWN = agentTool(SubagentToolsKind.name, "spawn");
+const SEND = agentTool(SubagentToolsKind.name, "send");
 const STOP = agentTool(SubagentToolsKind.name, "stop");
 const OPEN = agentTool(Workspace.name, "open");
 const ASK = agentTool(Workspace.name, "ask");
@@ -81,6 +91,15 @@ export default defineFacet((host, self) => {
 					const project = withTicks(ref, "read")?.project.value;
 					return project === undefined ? [] : [{ thing, name: ref.name.value, project }];
 				});
+			const nameOf = (key: ConversationKey) => {
+				const known = settings.value;
+				return known?.known === true ? known.conversations.get(key)?.name : undefined;
+			};
+			const ended = (name: string | undefined) =>
+				endedBy(
+					projects().map(({ project }) => project),
+					name,
+				) !== undefined;
 			return {
 				prompt: [
 					{
@@ -99,9 +118,19 @@ export default defineFacet((host, self) => {
 				hooks: [
 					hook(ToolTask, {
 						beforeTool: async (call, api, context) => {
+							const caller = nameOf(conversationKey(api.conversationId));
+							if (ended(caller)) return { block: "teamwork: a person stopped this work: do nothing more" };
+							const to =
+								call.name === SPAWN ? call.arguments.name : call.name === SEND ? call.arguments.to : null;
+							if (typeof to === "string" && ended(to))
+								return {
+									block:
+										`teamwork: ${to} belongs to a project or submission that a person stopped: it works on once they ` +
+										"resume the project. For other work, start a subagent of another name.",
+								};
 							if (call.name !== "edit" && call.name !== "write") return undefined;
 							const all = projects().flatMap(({ project: { status, workers } }) =>
-								workers.map((worker) => ({ ...worker, running: status === "running" })),
+								workers.map((worker) => ({ ...worker, status, running: status === "running" })),
 							);
 							const { path } = call.arguments;
 							if (all.length === 0 || typeof path !== "string") return undefined;
@@ -118,9 +147,11 @@ export default defineFacet((host, self) => {
 							for (const [one, { name, archived }] of known.conversations)
 								if (name !== undefined && !(archived && named.has(name))) named.set(name, one);
 							const claims: Claim[] = [];
-							for (const { running, ...worker } of all) {
+							for (const { status, running, ...worker } of all) {
+								// It goes on for another project only.
+								if (status === "stopped" && worker.name === caller) continue;
 								const at = named.get(worker.name);
-								// A project that stopped ends no subagent: its owners are held, and kept from others, while they work.
+								// Owners that still work after a halt are held to their paths, and others kept out.
 								if (!running) {
 									if (all.some((other) => other.running && other.name === worker.name)) continue;
 									const live = at && (await api.snapshot(LiveDoc, conversationId(at), context));
@@ -132,7 +163,7 @@ export default defineFacet((host, self) => {
 								const own = from && (await open?.env(from, context));
 								claims.push({ ...worker, running, ...(own && { env: own }) });
 							}
-							const block = await refusal(claims, known.conversations.get(key)?.name, path, env, context);
+							const block = await refusal(claims, caller, path, env, context);
 							return block === undefined ? undefined : { block };
 						},
 						// A submission that was stopped or cut off for good: nothing reviews it now.
@@ -146,6 +177,28 @@ export default defineFacet((host, self) => {
 									async (ctx) => (await working(project as ProjectId, ctx)).dropRound({ run }, ctx),
 									context,
 								);
+							return undefined;
+						},
+					}),
+					hook(GenerationTask, {
+						// A stop ends those that work then; one that comes later, or goes on after a restart, ends here.
+						beforeRequest: async (_request, api, context) => {
+							if (!ended(nameOf(conversationKey(api.conversationId)))) return undefined;
+							const agent = await harness.value?.durable.conversation(api.conversationId, context);
+							if (agent === undefined) return undefined;
+							const over = new Promise<void>((resolve) => {
+								if (context.abortSignal?.aborted) resolve();
+								context.abortSignal?.addEventListener("abort", () => resolve(), { once: true });
+								// Not awaited: the abort waits for this request.
+								agent.abort(BACKGROUND_CONTEXT).then(
+									() => resolve(),
+									(error) => {
+										reportError("teamwork: ending a stopped project's subagent", error, BACKGROUND_CONTEXT);
+										resolve();
+									},
+								);
+							});
+							await over;
 							return undefined;
 						},
 					}),

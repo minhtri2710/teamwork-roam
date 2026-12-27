@@ -148,6 +148,19 @@ it("ends a stopped project's workers and reviewers, and no other subagent, also 
 	assert.deepEqual(logged(), ["eve", "guest", "guest ended", "reviewer", "reviewer", "reviewer"]);
 });
 
+it("goes on with nothing after a restart in the middle of a stop, and takes a second stop", async () => {
+	const { session, project, logged } = await busy(join(dir, "restart"));
+	const stopping = decide(session, project, (it, ctx) => it.stop({ note: "" }, ctx)).catch(() => {});
+	await reaches(session, project, ({ status }) => status === "stopped");
+	t = await t.restart(context);
+	await stopping;
+	await decide(session, project, (it, ctx) => it.stop({ note: "" }, ctx));
+	await sleep(8000, context);
+	const ended = logged().filter((line) => line.endsWith("ended") && line !== "guest ended");
+	assert.deepEqual(ended, []);
+	assert.equal((await reaches(session, project, () => true)).status, "stopped");
+});
+
 it("ends the reviewers of a submission that was stopped, and leaves the workers", async () => {
 	const { session, project, logged } = await busy(join(dir, "abort"));
 	await asOwner(async (ctx) => {

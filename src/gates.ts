@@ -20,6 +20,21 @@ export const reviewer = (milestone: string, gate: Gate, run: number, attempt: nu
 	`${milestone} ${gate} ${run}.${attempt}`;
 export const reviews = (name: string, run: number) => new RegExp(`^M\\d+ [a-z-]+ ${run}\\.\\d+$`).test(name);
 
+/**
+ * The project whose stop ends subagent `name`; undefined: none does. A reviewer ends with its submission, cut short by a
+ * stop or otherwise. An owner ends with its project, unless it also owns paths in one that wasn't stopped: which of the
+ * two it works for can't be told, and ending it would end the other's work.
+ */
+export function endedBy<P extends Project>(projects: readonly P[], name: string | undefined): P | undefined {
+	if (name === undefined) return undefined;
+	const cut = projects.find(({ milestones }) =>
+		milestones.some(({ rounds }) => rounds.some((one) => one.verdicts.length === 0 && reviews(name, one.run))),
+	);
+	if (cut !== undefined) return cut;
+	const owns = projects.filter(({ workers }) => workers.some((one) => one.name === name));
+	return owns.every(({ status }) => status === "stopped") ? owns[0] : undefined;
+}
+
 const FABRICATION =
 	"fabricated output (results, logs or test outcomes the work did not produce) and facade implementations (code that " +
 	"looks complete but stubs, hardcodes or special-cases its way past the checks)";

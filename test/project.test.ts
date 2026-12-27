@@ -172,7 +172,7 @@ it("halts and resumes from blocked, failed and stopped only", () => {
 		assert.deepEqual([project.status, project.reason, project.note], ["running", null, null]);
 	}
 	assert.throws(() => steps.resume(running(), ""), /needs a blocked or failed or stopped project/);
-	assert.throws(() => steps.stop(draft()), /needs a running or blocked project/);
+	assert.throws(() => steps.stop(draft()), /needs a running or blocked or stopped project/);
 });
 
 it("refuses owners whose paths overlap or leave the folder", () => {

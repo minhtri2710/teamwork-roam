@@ -112,9 +112,9 @@ function Decision({ held }: Pick<Props, "held">) {
 			? ["approve", "sendBack"]
 			: status === "running"
 				? ["stop"]
-				: status === "blocked"
-					? ["resume", "stop"]
-					: ["resume"];
+				: status === "failed"
+					? ["resume"]
+					: ["resume", "stop"];
 	return (
 		<Stack gap="small">
 			<TextArea

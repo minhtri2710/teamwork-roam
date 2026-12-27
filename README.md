@@ -37,8 +37,14 @@ review that was cut off starts its unfinished reviewers again.
 - Reviewers are told to change nothing, but they can run commands, so nothing stops a command that changes files.
 - While subagents own paths, `edit` and `write` are refused outside them. Shell commands are not checked.
   Where owners in two projects overlap, the deeper path counts; for the same path, the first project.
-- **Stop** ends the project's reviewers and the subagents that own its paths. The plugin knows no other helper of the
-  project: the agent is told to stop those.
+- **Stop** ends the project's reviewers and the subagents that own its paths, also one that starts later or goes on after
+  a restart, until you choose **Resume**. You can choose **Stop** again. The plugin knows no other helper of the project:
+  the agent is told to stop those.
+- The end takes a moment: a command or an edit that already runs can still finish, and a late subagent can take a step
+  before the session has heard of the stop. If the agent can't be told of the stop, the project goes on, but subagents
+  may have ended by then.
+- A subagent whose name also owns paths in a project you didn't stop goes on: the plugin can't tell which of the two it
+  works for, and ending it could end the other's work. Stop it yourself if it works for the stopped one.
 - When a project is blocked or fails, its owners that still work are held to their paths, and others kept out, until
   they are done.
 - Each round starts two to four reviewers. They use the session agent's model, unless the request names a level.
