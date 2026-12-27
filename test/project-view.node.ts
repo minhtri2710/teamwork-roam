@@ -71,6 +71,13 @@ export async function second(team: WorkspaceId, person: PersonId, name: string):
 	return made;
 }
 
+/** The agent of a running project names its workers anew, which is a change of the project. */
+export async function changed(made: Made): Promise<void> {
+	await asAgent(made, async (agent, ctx) => {
+		await agent.own({ workers: [{ name: "ann", paths: ["src/a"] }] }, ctx);
+	});
+}
+
 /** A draft that person `person` approved. */
 async function approved(team: WorkspaceId, person: PersonId, name: string): Promise<Made> {
 	const made = await draft(team);

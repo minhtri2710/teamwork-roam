@@ -116,7 +116,9 @@ function Decision({ held, onGone }: Pick<Props, "held"> & { readonly onGone: () 
 	const { t } = useMessages(messages);
 	const [note, setNote] = useState("");
 	const pressed = useRef<HTMLElement>(null);
-	const tooSoon = useTooSoon(`${status} ${revision}`);
+	const tooSoon = useTooSoon(status);
+	// Stop is of no revision: it works however often the agent changes the project.
+	const unread = useTooSoon(String(revision));
 	// A pressed button that is gone takes the keyboard's place with it.
 	useLayoutEffect(() => {
 		if (pressed.current === null || pressed.current.isConnected) return;
@@ -159,7 +161,7 @@ function Decision({ held, onGone }: Pick<Props, "held"> & { readonly onGone: () 
 						hierarchy={index === 0 && step !== "stop" ? "primary" : "secondary"}
 						key={step}
 						onClick={(event) => {
-							if (tooSoon(event)) return;
+							if (tooSoon(event) || (step !== "stop" && unread(event))) return;
 							pressed.current = event.currentTarget;
 							void steps[step]();
 						}}

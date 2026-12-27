@@ -7,7 +7,7 @@ import { type ComponentPage, componentPage } from "@earendil-works/pi-roam/v1/te
 import { PageView, usePageView } from "@earendil-works/pi-roam/v1/web";
 import { waitFor } from "@testing-library/dom";
 import { ProjectKind, ProjectView } from "../contract.ts";
-import { blocked, draft, type Made, second, stored } from "./project-view.node.ts";
+import { blocked, changed, draft, type Made, second, stored } from "./project-view.node.ts";
 
 function Page() {
 	return <PageView current page={usePageView()} />;
@@ -153,6 +153,36 @@ for (const gap of GAPS)
 			);
 		}
 	});
+
+it("stops a project while its agent keeps changing it", async () => {
+	const { page, made, decisions } = await opened(second, "participant");
+	const { revision } = await stored(made);
+	for (let change = 0; change < 6; change++) {
+		await changed(made);
+		await new Promise((resolve) => setTimeout(resolve, 200));
+	}
+	assert.equal((await stored(made)).revision, revision + 6);
+	await page.user.mouse.move(page.screen.getByRole("button", { name: "Stop" }));
+	await changed(made);
+	await page.user.mouse.down();
+	await page.user.mouse.up();
+	await waitFor(() => assert.deepEqual(decisions(), [["stop", { note: "" }]]));
+	await page.loaded();
+});
+
+it("sends a draft back once on a double press", async () => {
+	const { page, decisions } = await opened(draft, "participant");
+	const note = page.screen.getByLabelText<HTMLTextAreaElement>("Note to the agent");
+	for (const [round, gap] of GAPS.entries()) {
+		await waitFor(() => assert.equal(note.value, ""));
+		await page.user.type(note, "Shorter");
+		await twice(page, "Send back", gap);
+		await page.screen.findByText("Sent back: Shorter");
+		await settled();
+		await page.loaded();
+		assert.equal(decisions().length, round + 1, `${gap} ms`);
+	}
+});
 
 it("gives the note the page's width, and a finger 44 pixels", async () => {
 	const { page } = await opened(draft, "participant");
