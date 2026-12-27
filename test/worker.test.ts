@@ -183,6 +183,32 @@ it("keeps workers to the paths they own, also from a script", async () => {
 	await decide(project, (it, ctx) => it.stop({ note: "" }, ctx));
 });
 
+it("holds an owner that still works to its paths after a stop, and frees them once it is done", async () => {
+	const project = await running("Stopped");
+	const go = Promise.withResolvers<void>();
+	const write = (path: string, content: string) =>
+		`try { await tools.write({ path: "${path}", content: "${content}" }) } catch {}`;
+	await script(
+		`await ${T}own({ project: "${project}", workers: [{ name: "eve", paths: ["e"] }] });
+		await ${SPAWN}({ name: "eve", task: "write yours" });`,
+		async ({ messages }) => {
+			if (messages.at(-1)?.role !== "user") return fauxAssistantMessage("ok");
+			await go.promise;
+			return calls("codemode", { code: `${write("e/x.txt", "eve")}; ${write("outside.txt", "eve")}` });
+		},
+	);
+	await decide(project, (it, ctx) => it.stop({ note: "" }, ctx));
+	const main = 'return await tools.write({ path: "e/x.txt", content: "main" })';
+	assert.match(await script(main), /belongs to eve/);
+	go.resolve();
+	const wrote = async () => (await readFile(join(folder, "e/x.txt"), "utf8").catch(() => "")) === "eve";
+	while (!(await wrote())) await new Promise((resolve) => setTimeout(resolve, 20));
+	await new Promise((resolve) => setTimeout(resolve, 500));
+	await assert.rejects(readFile(join(folder, "outside.txt")), /ENOENT/);
+	assert.doesNotMatch(await script(main), /belongs to eve/);
+	assert.equal(await readFile(join(folder, "e/x.txt"), "utf8"), "main");
+});
+
 it("locks no owner out of its paths that an owner in another project has around them", async () => {
 	const [one, two] = [await running("Around"), await running("Inside")];
 	await script(

@@ -18,9 +18,14 @@ import {
 	Workspace,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
-import { conversationKey, type ModelChoice } from "@earendil-works/pi-roam/v1/harness";
+import {
+	type ConversationKey,
+	conversationId,
+	conversationKey,
+	type ModelChoice,
+} from "@earendil-works/pi-roam/v1/harness";
 import { SubagentToolsKind } from "@earendil-works/pi-roam/v1/subagents";
-import { chord, hook, type ToolExecutionApi, ToolTask } from "@earendil-works/pi-roam/v1/worker";
+import { chord, hook, LiveDoc, type ToolExecutionApi, ToolTask } from "@earendil-works/pi-roam/v1/worker";
 import {
 	answered,
 	defineTool,
@@ -47,6 +52,7 @@ import {
 	roundOf,
 	Verdict,
 	type Verdict as VerdictOf,
+	type Worker,
 } from "./src/project.ts";
 
 const tool = (verb: string) => agentTool(ProjectKind.name, verb);
@@ -95,20 +101,34 @@ export default defineFacet((host, self) => {
 					hook(ToolTask, {
 						beforeTool: async (call, api, context) => {
 							if (call.name !== "edit" && call.name !== "write") return undefined;
-							const workers = projects().flatMap(({ project }) =>
-								project.status === "running" ? project.workers : [],
+							const all = projects().flatMap(({ project: { status, workers } }) =>
+								workers.map((worker) => ({ ...worker, running: status === "running" })),
 							);
 							const { path } = call.arguments;
-							if (workers.length === 0 || typeof path !== "string") return undefined;
-							const key = conversationKey(api.conversationId);
+							if (all.length === 0 || typeof path !== "string") return undefined;
 							const known = settings.value;
-							const name = known?.known === true ? known.conversations.get(key)?.name : undefined;
+							if (known?.known !== true) return undefined;
+							const key = conversationKey(api.conversationId);
 							const open = harness.value;
 							const location = await open?.location(key, context);
 							const env = location === undefined ? undefined : await open?.env(location, context);
 							// Nowhere to write: the tool says so itself.
 							if (env === undefined) return undefined;
-							const block = await refusal(workers, name, path, env, context);
+							const named = new Map<string, ConversationKey>();
+							for (const [one, { name, archived }] of known.conversations)
+								if (name !== undefined && !(archived && named.has(name))) named.set(name, one);
+							const claims: Worker[] = [];
+							for (const { running, ...worker } of all) {
+								const at = named.get(worker.name);
+								// A project that stopped ends no subagent: its owners are held, and kept from others, while they work.
+								if (!running) {
+									if (all.some((other) => other.running && other.name === worker.name)) continue;
+									const live = at && (await api.snapshot(LiveDoc, conversationId(at), context));
+									if (live?.run === undefined) continue;
+								}
+								claims.push(worker);
+							}
+							const block = await refusal(claims, known.conversations.get(key)?.name, path, env, context);
 							return block === undefined ? undefined : { block };
 						},
 						// A submission that was stopped or cut off for good: nothing reviews it now.

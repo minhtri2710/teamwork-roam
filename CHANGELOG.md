@@ -23,6 +23,8 @@
   with the same path, the first project's.
 - Fixed: ruling out one shortcut made reviewers fail the work for others the person allowed.
 - Fixed: a note typed before **Approve** was thrown away; the agent gets it now.
+- Fixed: a stopped, blocked or failed project let everyone into its owners' paths at once, and its owners out of them,
+  while they still worked. That holds now until each of them is done.
 
 ## [0.1.0]
 
