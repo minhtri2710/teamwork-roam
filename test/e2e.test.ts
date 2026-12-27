@@ -86,6 +86,7 @@ it("runs a project from the request to done", async () => {
 	await say(session, "Build a greeter");
 	const project = await made(session);
 	await reaches(session, project, ({ status }) => status === "draft");
+	await idle(session);
 
 	await assert.rejects(
 		decide(session, project, (it, ctx) => it.approve({ revision: 99 }, ctx)),
@@ -128,6 +129,7 @@ async function busy(log: string) {
 	await say(session, "Build a greeter");
 	const project = await made(session);
 	const { revision } = await reaches(session, project, ({ status }) => status === "draft");
+	await idle(session);
 	await decide(session, project, (it, ctx) => it.approve({ revision }, ctx));
 	for (let i = 0; i < 150 && logged().length < 5; i++) await sleep(100, context);
 	assert.deepEqual(logged(), ["eve", "guest", "reviewer", "reviewer", "reviewer"]);
@@ -187,6 +189,19 @@ async function mainOf(session: SessionId, ctx: Ctx<PiRoamPrincipal>) {
 	const agent = await ctx.get(AgentKind.contract, { workspace: session, thing: idOf(AgentKind, row!)! });
 	const conversation = (await until(agent.main, (key) => key !== null, within("the main conversation", ctx)))!;
 	return ctx.get(AgentConversation, { session, conversation });
+}
+
+/** Waits until no agent of the session works: an answer still to come would take the next message's place in the script. */
+async function idle(session: SessionId): Promise<void> {
+	await asOwner(async (ctx) => {
+		const things = await ctx.get(ThingsList, { workspace: session, kind: AgentKind.name, from: "" });
+		const [row] = (await until(things.list, (list) => list.rows.length > 0, within("the agent", ctx))).rows;
+		const agent = await ctx.get(AgentKind.contract, { workspace: session, thing: idOf(AgentKind, row!)! });
+		const { conversations } = withTicks(agent, "read")!;
+		const done = ({ rows }: { rows: readonly { run: { kind: string } }[] }) =>
+			rows.length > 0 && rows.every(({ run }) => run.kind === "idle");
+		await until(conversations, done, within("the end of the run", ctx));
+	});
 }
 
 async function say(session: SessionId, text: string): Promise<void> {
