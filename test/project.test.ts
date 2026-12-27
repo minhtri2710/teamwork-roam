@@ -223,3 +223,13 @@ it("holds the work only to the shortcuts the person ruled out", () => {
 	assert.doesNotMatch(integrityRule(["libraries"]), /no copying|no delegating|no reading/);
 	assert.doesNotMatch(integrityRule(["libraries", "open-source-core", "external-tools", "read-tests"]), /Allowed/);
 });
+
+it("takes no reply for a crash: requirements that are no list of verdicts are none", () => {
+	const project = running();
+	for (const requirements of ["R1 holds", [null], null]) {
+		assert.equal(judge(project, "critic", { result: { verdict: "PASS", summary: "ok", requirements } }).pass, true);
+		const last = judge(project, "success-auditor", { result: { verdict: "PASS", summary: "ok", requirements } });
+		assert.match(last.summary, /Not passed: R1, R2/);
+	}
+	assert.equal(judge(project, "critic", { result: null }).pass, false);
+});

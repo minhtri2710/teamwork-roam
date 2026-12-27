@@ -27,6 +27,7 @@
   while they still worked. That holds now until each of them is done.
 - Fixed: an owner's paths were taken from the folder of whoever wrote, so with a folder of its own its files were open to
   others and theirs closed. They start where the owner works now. While the session's agents aren't known, writes wait.
+- Fixed: a reviewer that added requirements in words to its reply ended the submission with an error.
 
 ## [0.1.0]
 

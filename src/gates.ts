@@ -130,7 +130,7 @@ export function replySchema(gate: Gate) {
 type Reply = {
 	readonly verdict?: unknown;
 	readonly summary?: unknown;
-	readonly requirements?: readonly { readonly id?: unknown; readonly verdict?: unknown }[];
+	readonly requirements?: unknown;
 };
 
 /** A reviewer's reply as a verdict: anything but a clear PASS fails, and the Success Auditor's needs one per requirement. */
@@ -139,14 +139,18 @@ export function judge(
 	gate: Gate,
 	answer: { result?: unknown; error?: unknown } | undefined,
 ): Verdict {
-	const reply = answer?.result as Reply | undefined;
+	const reply = (answer?.result ?? undefined) as Reply | undefined;
 	const said = typeof reply?.summary === "string" ? reply.summary : "";
 	if (reply === undefined) {
 		const why = typeof answer?.error === "string" ? answer.error : "it could not run";
 		return { gate, pass: false, summary: `No verdict: ${why}`.slice(0, 4_000) };
 	}
+	// Only the Success Auditor is asked for them, so only its reply was checked to have a list.
+	const given: readonly { id?: unknown; verdict?: unknown }[] = Array.isArray(reply.requirements)
+		? reply.requirements
+		: [];
 	const open = project.request.requirements.filter(({ id }) => {
-		const items = (reply.requirements ?? []).filter((item) => item.id === id);
+		const items = given.filter((item) => item?.id === id);
 		return items.length === 0 || items.some((item) => item.verdict !== "PASS");
 	});
 	const missed = gate === FINAL_GATE && open.length > 0 ? `Not passed: ${open.map(({ id }) => id).join(", ")}. ` : "";
