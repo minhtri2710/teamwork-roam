@@ -1,6 +1,10 @@
 {
 	"name": "teamwork-roam",
 	"version": "0.1.0",
+	"description": "Projects a person approves first, run in milestones that independent reviewers must pass.",
+	"keywords": [
+		"pi-roam-plugin"
+	],
 	"private": true,
 	"type": "module",
 	"license": "MIT",
