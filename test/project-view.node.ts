@@ -14,6 +14,7 @@ import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { caseServer } from "@earendil-works/pi-roam/v1/testing";
 import { type ProjectId, ProjectKind } from "../contract.ts";
 import { teamworkPlugin } from "../plugin.ts";
+import { GATES } from "../src/gates.ts";
 import type { Project, Request } from "../src/project.ts";
 
 const REQUEST: Request = {
@@ -45,6 +46,40 @@ export async function draft(team: WorkspaceId): Promise<Made> {
 
 /** A project blocked in its only milestone: one round cut short, one the critic failed. */
 export async function blocked(team: WorkspaceId, person: PersonId, name: string): Promise<Made> {
+	const made = await approved(team, person, name);
+	await asAgent(made, async (agent, ctx) => {
+		await agent.plan({ milestones: [{ title: "Greet", goal: "It greets", requirements: ["R1"] }] }, ctx);
+		await agent.own({ workers: [{ name: "ann", paths: ["src/a"] }] }, ctx);
+		await agent.openRound({ run: 0, evidence: "x" }, ctx);
+		await agent.openRound({ run: 1, evidence: "x" }, ctx);
+		await agent.closeRound({ run: 1, verdicts: [{ gate: "critic", pass: false, summary: "It is rude" }] }, ctx);
+		await agent.halt({ status: "blocked", reason: "M1 did not pass" }, ctx);
+	});
+	return made;
+}
+
+/** A project whose first milestone passed; the second is the current one. */
+export async function second(team: WorkspaceId, person: PersonId, name: string): Promise<Made> {
+	const made = await approved(team, person, name);
+	const milestones = ["Greet", "Again"].map((title) => ({ title, goal: "It greets", requirements: ["R1"] }));
+	await asAgent(made, async (agent, ctx) => {
+		await agent.plan({ milestones }, ctx);
+		await agent.openRound({ run: 1, evidence: "x" }, ctx);
+		const verdicts = GATES.general.map((gate) => ({ gate, pass: true, summary: "ran it" }));
+		await agent.closeRound({ run: 1, verdicts }, ctx);
+	});
+	return made;
+}
+
+/** The agent of a running project names its workers anew, which is a change of the project. */
+export async function changed(made: Made): Promise<void> {
+	await asAgent(made, async (agent, ctx) => {
+		await agent.own({ workers: [{ name: "ann", paths: ["src/a"] }] }, ctx);
+	});
+}
+
+/** A draft that person `person` approved. */
+async function approved(team: WorkspaceId, person: PersonId, name: string): Promise<Made> {
 	const made = await draft(team);
 	const { session: workspace, thing } = made;
 	await caseServer().host.root(
@@ -55,14 +90,6 @@ export async function blocked(team: WorkspaceId, person: PersonId, name: string)
 		context,
 		{ principal: { kind: "person", person, name } },
 	);
-	await asAgent(made, async (agent, ctx) => {
-		await agent.plan({ milestones: [{ title: "Greet", goal: "It greets", requirements: ["R1"] }] }, ctx);
-		await agent.own({ workers: [{ name: "ann", paths: ["src/a"] }] }, ctx);
-		await agent.openRound({ run: 0, evidence: "x" }, ctx);
-		await agent.openRound({ run: 1, evidence: "x" }, ctx);
-		await agent.closeRound({ run: 1, verdicts: [{ gate: "critic", pass: false, summary: "It is rude" }] }, ctx);
-		await agent.halt({ status: "blocked", reason: "M1 did not pass" }, ctx);
-	});
 	return made;
 }
 
