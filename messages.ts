@@ -24,6 +24,8 @@ export const messages = teamworkPlugin.messages({
 		milestoneDone: "passed",
 		milestoneNow: "in progress",
 		milestoneChecking: "in review",
+		/** The current one of a project that is blocked, failed or stopped. */
+		milestoneHalted: "not passed",
 		milestoneNext: "waiting",
 		covers: (ids: string) => `Covers ${ids}`,
 		round: (number: number, of: number) => `Round ${number} of ${of}`,

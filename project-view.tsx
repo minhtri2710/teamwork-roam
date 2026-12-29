@@ -65,6 +65,7 @@ function Milestones({ project }: { readonly project: Project }) {
 	const state = ({ id, done }: Milestone) => {
 		if (done) return t("milestoneDone");
 		if (id !== now) return t("milestoneNext");
+		if (project.status !== "running") return t("milestoneHalted");
 		return project.open === null ? t("milestoneNow") : t("milestoneChecking");
 	};
 	return (
