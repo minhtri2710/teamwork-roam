@@ -7,7 +7,7 @@ import { type ComponentPage, componentPage } from "@earendil-works/pi-roam/v1/te
 import { PageView, usePageView } from "@earendil-works/pi-roam/v1/web";
 import { waitFor } from "@testing-library/dom";
 import { ProjectKind, ProjectView } from "../contract.ts";
-import { blocked, changed, draft, type Made, second, stored } from "./project-view.node.ts";
+import { blocked, changed, draft, type Made, second, stopped, stored } from "./project-view.node.ts";
 
 function Page() {
 	return <PageView current page={usePageView()} />;
@@ -175,6 +175,25 @@ it("stops a stopped project once on a double press, and again by a later one", a
 			`${gap} ms`,
 		);
 	}
+});
+
+it("resumes a stopped project right after somebody stopped it again", async () => {
+	let again = async () => {};
+	const make: typeof second = async (team, person, name) => {
+		const made = await second(team, person, name);
+		again = () => stopped(made, person, name);
+		await again();
+		return made;
+	};
+	const { page, decisions } = await opened(make, "participant");
+	await page.user.mouse.move(page.screen.getByRole("button", { name: "Resume" }));
+	await again();
+	// The page has heard of what there is to hear.
+	await new Promise((resolve) => setTimeout(resolve, 200));
+	await page.user.mouse.down();
+	await page.user.mouse.up();
+	await waitFor(() => assert.deepEqual(decisions(), [["resume", { note: "" }]]), { timeout: 5_000 });
+	await page.loaded();
 });
 
 it("stops a project while its agent keeps changing it", async () => {

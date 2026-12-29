@@ -12,7 +12,8 @@
 - A double press on **Approve** or **Resume** no longer stops the project, nor one on **Stop** resumes it: Stop has a
   place of its own, and for 0.8 seconds after the buttons changed they take no press. Stop works however often the
   agent changes the project.
-- A double press on **Stop** of a stopped project tells the agent once, not twice.
+- **Stop** of a project that is stopped already changes nothing and tells the agent nothing, whoever presses it: the
+  agent hears of a stop once, and **Resume** works right after it. What still works of the project is ended all the same.
 - The current milestone of a blocked, failed or stopped project says "not finished", no longer "in progress".
 - On a touch screen the buttons are at least 44 pixels high.
 - New: a request can name a level (easy, medium, hard) for its reviewers. Their model comes from the Utils plugin's

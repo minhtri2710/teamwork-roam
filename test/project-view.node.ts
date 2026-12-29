@@ -93,6 +93,17 @@ async function approved(team: WorkspaceId, person: PersonId, name: string): Prom
 	return made;
 }
 
+/** Person `person` stops the project, from another page. */
+export async function stopped({ session: workspace, thing }: Made, person: PersonId, name: string): Promise<void> {
+	await caseServer().host.root(
+		async (ctx) => {
+			await withTicks(await ctx.get(ProjectKind.contract, { workspace, thing }), "decide")!.stop({ note: "" }, ctx);
+		},
+		context,
+		{ principal: { kind: "person", person, name } },
+	);
+}
+
 /** The project as the server has it. */
 export async function stored({ session: workspace, thing }: Made): Promise<Project> {
 	return caseServer().host.root(

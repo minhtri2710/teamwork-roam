@@ -50,8 +50,9 @@ ends the submission: that is no FAIL and costs no round, and the agent can submi
 - While subagents own paths, `edit` and `write` are refused outside them. Shell commands are not checked.
   Where owners in two projects overlap, the deeper path counts; for the same path, the first project.
 - **Stop** ends the project's reviewers and the subagents that own its paths, also one that starts later or goes on after
-  a restart, until you choose **Resume**. You can choose **Stop** again. The plugin knows no other helper of the project:
-  the agent is told to stop those.
+  a restart, until you choose **Resume**. The plugin knows no other helper of the project: the agent is told to stop
+  those. You can choose **Stop** again: it ends those of them that still work, but changes nothing on the project and
+  tells the agent nothing, a note neither.
 - The end takes a moment: a command or an edit that already runs can still finish, and a late subagent can take a step
   before the session has heard of the stop. If the agent can't be told of the stop, the project goes on, but subagents
   may have ended by then.

@@ -74,6 +74,8 @@ export default defineFacet((host, facet) => {
 	});
 	/** The decisions being saved, by project: the next waits, so that only one that is saved has an entry. */
 	const saving = new Map<ProjectId, Promise<unknown>>();
+	/** The stops under way, by project: the next waits, as one that can't be told is taken back. */
+	const stopping = new Map<ProjectId, Promise<unknown>>();
 	thingServer(host, ProjectKind, {
 		accepts: {
 			1: { state: { project: withoutLevel }, methods: { ...BEFORE_LEVELS, approve: AS_IS } },
@@ -101,6 +103,16 @@ export default defineFacet((host, facet) => {
 				await change(step, ctx);
 				return null;
 			};
+			/** The person of `ctx`, who may decide here; refuses anyone else. */
+			const decider = async (ctx: Ctx<PiRoamPrincipal>) => {
+				// Living in the session itself, not coming down to it from above, where every session sees it.
+				const lives = (await until(given, () => true, ctx))[thing]?.depth === 0;
+				if (!lives || (await until(place, () => true, ctx)) !== SessionWorkspace.name)
+					throw invalid("args", "teamwork: the project is in no session", {
+						message: messages.message("noSession"),
+					});
+				return maySend(workspace, ctx);
+			};
 			/** A person's decision: saved, then told to the session's main agent in their name. */
 			const decide = async (
 				kind: Decision["kind"],
@@ -110,13 +122,7 @@ export default defineFacet((host, facet) => {
 				ctx: Ctx<PiRoamPrincipal>,
 				heard?: () => Promise<void>,
 			) => {
-				// Living in the session itself, not coming down to it from above, where every session sees it.
-				const lives = (await until(given, () => true, ctx))[thing]?.depth === 0;
-				if (!lives || (await until(place, () => true, ctx)) !== SessionWorkspace.name)
-					throw invalid("args", "teamwork: the project is in no session", {
-						message: messages.message("noSession"),
-					});
-				const { person, name } = await maySend(workspace, ctx);
+				const { person, name } = await decider(ctx);
 				const { host } = runtime.value;
 				// Not on the caller's context: one who leaves meanwhile can't tell whether it was saved or heard.
 				const asServer = <T>(act: (root: Ctx<PiRoamPrincipal>) => Promise<T>) => host.root(act, BACKGROUND_CONTEXT);
@@ -219,16 +225,30 @@ export default defineFacet((host, facet) => {
 						`Not approved yet: ${project}. Propose the request again with this changed: ${note}`;
 					return decide("sendBack", (project) => steps.sendBack(project, revision, note), text, ctx);
 				},
-				stop: ({ note }, ctx) =>
-					decide(
-						"stop",
-						steps.stop,
-						(project) =>
-							`Stopped: ${project}. Its reviewers and the owners of its paths are stopped; stop any other subagent that works on it, and work no further on it. ${note}`,
-						ctx,
-						// The agent first: a subagent's end is reported to it, and it must know why.
-						end,
-					),
+				stop: ({ note }, ctx) => {
+					const act = async () => {
+						if (state.value.value.status === "stopped") {
+							// Nothing to change or tell: only what still works of it is ended.
+							await decider(ctx);
+							await end();
+							return null;
+						}
+						return decide(
+							"stop",
+							steps.stop,
+							(project) =>
+								`Stopped: ${project}. Its reviewers and the owners of its paths are stopped; stop any other subagent that works on it, and work no further on it. ${note}`,
+							ctx,
+							// The agent first: a subagent's end is reported to it, and it must know why.
+							end,
+						);
+					};
+					const mine = (stopping.get(thing) ?? Promise.resolve()).catch(() => {}).then(act);
+					stopping.set(thing, mine);
+					return mine.finally(() => {
+						if (stopping.get(thing) === mine) stopping.delete(thing);
+					});
+				},
 				resume: ({ note }, ctx) =>
 					decide(
 						"resume",

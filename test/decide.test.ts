@@ -193,6 +193,43 @@ it("takes back a decision that could not be sent, and tells the next one", async
 	assert.equal(await told(project), 1);
 });
 
+const current = (project: ProjectId) => asOwner(project, async (it) => it.project.value);
+
+it("changes nothing and tells nobody when a stopped project is stopped again, later or at the same time", async () => {
+	const project = await projectIn(session);
+	await asOwner(project, approve);
+	await Promise.all([asOwner(project, stop), asOwner(project, stop)]);
+	await settled();
+	const stopped = await current(project);
+	assert.equal(stopped.status, "stopped");
+	assert.equal(await told(project), 2);
+	await asOwner(project, stop);
+	await settled();
+	assert.deepEqual(await current(project), stopped);
+	assert.equal(await told(project), 2);
+});
+
+it("stops the project by the second of two stops when the first could not be sent", async () => {
+	const project = await projectIn(session);
+	await asOwner(project, approve);
+	const [reached, fails] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+	let sends = 0;
+	sendsThrough(async (send) => {
+		if (++sends > 1) return send();
+		reached.resolve();
+		await fails.promise;
+		throw new Error("The session's work ended");
+	});
+	const first = assert.rejects(asOwner(project, stop));
+	await reached.promise;
+	const second = asOwner(project, stop);
+	await settled();
+	fails.resolve();
+	await Promise.all([first, second]);
+	assert.equal((await current(project)).status, "stopped");
+	assert.equal(await told(project), 2);
+});
+
 /** `press` on a server that stops with its message to the agent on the way (`before` or `after` it was heard), then `start`. */
 async function cutOff(
 	project: ProjectId,
