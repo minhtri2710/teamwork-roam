@@ -129,13 +129,14 @@ function Decision({ held, onGone }: Pick<Props, "held"> & { readonly onGone: () 
 		if (document.activeElement === document.body) onGone();
 	});
 	if (decide === undefined || status === "done") return null;
-	const run = async (step: Parameters<typeof action.run>[0]) => {
-		if ((await action.run(step))?.kind === "done") setNote("");
+	const run = async (step: Parameters<typeof action.run>[0], keepNote = false) => {
+		if ((await action.run(step))?.kind === "done" && !keepNote) setNote("");
 	};
 	const steps = {
 		approve: () => run((ctx) => decide.approve(note.trim() === "" ? { revision } : { revision, note }, ctx)),
 		sendBack: () => run((ctx) => decide.sendBack({ revision, note }, ctx)),
-		stop: () => run((ctx) => decide.stop({ note }, ctx)),
+		// Of a stopped project it tells nobody: the note is still to be sent.
+		stop: () => run((ctx) => decide.stop({ note }, ctx), status === "stopped"),
 		resume: () => run((ctx) => decide.resume({ note }, ctx)),
 	};
 	const offered: (keyof typeof steps)[] =

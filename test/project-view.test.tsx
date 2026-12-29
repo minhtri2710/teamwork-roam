@@ -196,6 +196,26 @@ it("resumes a stopped project right after somebody stopped it again", async () =
 	await page.loaded();
 });
 
+it("keeps the note typed with a stop of a stopped project, and empties it after a resume", async () => {
+	const make: typeof second = async (team, person, name) => {
+		const made = await second(team, person, name);
+		await stopped(made, person, name);
+		return made;
+	};
+	const { page, decisions } = await opened(make, "participant");
+	const field = page.screen.getByLabelText<HTMLTextAreaElement>("Note to the agent");
+	await page.user.type(field, "Use French");
+	await page.user.click(page.screen.getByRole("button", { name: "Stop" }));
+	await waitFor(() => assert.deepEqual(decisions(), [["stop", { note: "Use French" }]]));
+	await page.loaded();
+	await settled();
+	assert.equal(field.value, "Use French");
+	await page.user.click(page.screen.getByRole("button", { name: "Resume" }));
+	await waitFor(() => assert.equal(field.value, ""));
+	assert.deepEqual(decisions().at(-1), ["resume", { note: "Use French" }]);
+	await page.loaded();
+});
+
 it("stops a project while its agent keeps changing it", async () => {
 	const { page, made, decisions } = await opened(second, "participant");
 	const { revision } = await stored(made);
