@@ -82,6 +82,7 @@ it("sends the note typed with an approval along", async () => {
 it("shows why a project is blocked, each gate's verdict and the workers, and offers to resume it", async () => {
 	const { page } = await opened(blocked, "participant");
 	await page.screen.findByText("M1 did not pass");
+	await page.screen.findByText("M1 Greet · not finished");
 	await page.screen.findByText("critic: fail. It is rude");
 	await page.screen.findByText("Cut short, without verdicts.");
 	await page.screen.findByText("ann: src/a");
@@ -105,6 +106,10 @@ it("puts the current milestone first", async () => {
 		shown.map(({ dataset }) => dataset.teamworkMilestone),
 		["M2", "M1"],
 	);
+	await page.user.click(page.screen.getByRole("button", { name: "Stop" }));
+	await page.screen.findByText("M2 Again · not finished");
+	page.screen.getByText("M1 Greet · passed");
+	await page.loaded();
 });
 
 it("puts the keyboard on the project's state once its button is gone, never on Stop", async () => {
@@ -153,6 +158,24 @@ for (const gap of GAPS)
 			);
 		}
 	});
+
+it("stops a stopped project once on a double press, and again by a later one", async () => {
+	const { page, decisions } = await opened(second, "participant");
+	await page.user.click(page.screen.getByRole("button", { name: "Stop" }));
+	await waitFor(() => assert.deepEqual(steps(), ["resume", "stop"]));
+	for (const [round, gap] of GAPS.entries()) {
+		await settled();
+		await page.loaded();
+		await twice(page, "Stop", gap);
+		await settled();
+		await page.loaded();
+		assert.deepEqual(
+			decisions().map(([method]) => method),
+			Array.from({ length: round + 2 }, () => "stop"),
+			`${gap} ms`,
+		);
+	}
+});
 
 it("stops a project while its agent keeps changing it", async () => {
 	const { page, made, decisions } = await opened(second, "participant");

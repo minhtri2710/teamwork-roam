@@ -65,6 +65,7 @@ function Milestones({ project }: { readonly project: Project }) {
 	const state = ({ id, done }: Milestone) => {
 		if (done) return t("milestoneDone");
 		if (id !== now) return t("milestoneNext");
+		if (project.status !== "running") return t("milestoneHalted");
 		return project.open === null ? t("milestoneNow") : t("milestoneChecking");
 	};
 	return (
@@ -119,6 +120,8 @@ function Decision({ held, onGone }: Pick<Props, "held"> & { readonly onGone: () 
 	const tooSoon = useTooSoon(status);
 	// Stop is of no revision: it works however often the agent changes the project.
 	const unread = useTooSoon(String(revision));
+	/** When a press was last taken: Stop leaves a stopped project's buttons as they are, so nothing else marks it. */
+	const taken = useRef(Number.NEGATIVE_INFINITY);
 	// A pressed button that is gone takes the keyboard's place with it.
 	useLayoutEffect(() => {
 		if (pressed.current === null || pressed.current.isConnected) return;
@@ -162,6 +165,8 @@ function Decision({ held, onGone }: Pick<Props, "held"> & { readonly onGone: () 
 						key={step}
 						onClick={(event) => {
 							if (tooSoon(event) || (step !== "stop" && unread(event))) return;
+							if (event.timeStamp - taken.current < CALM_MS) return;
+							taken.current = event.timeStamp;
 							pressed.current = event.currentTarget;
 							void steps[step]();
 						}}
