@@ -11,19 +11,32 @@ import {
 	SessionRequests,
 	sleep,
 	Workspace,
+	withCancel,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
-import { owner, within } from "@earendil-works/pi-roam/v1/testing";
+import { owner } from "@earendil-works/pi-roam/v1/testing";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-roam/v1/worker";
 import { ApprovalCard, type ProjectId, ProjectKind } from "../contract.ts";
-import { CardsDoc } from "../src/cards.ts";
+import { type Card, CardsDoc } from "../src/cards.ts";
 import { type LevelsSession, levelsSession } from "./levels-session.ts";
+
+/** `work`, failing by itself once it takes too long. */
+async function inTime<T>(what: string, work: Promise<T>): Promise<T> {
+	const { context: limit, cancel } = withCancel(context);
+	const late = sleep(20_000, limit).then(() => assert.fail(`${what}: not within 20 s`));
+	try {
+		return await Promise.race([work, late]);
+	} finally {
+		cancel();
+	}
+}
 
 let s: LevelsSession;
 before(async () => {
-	s = await levelsSession("without Utils");
+	s = await inTime("the session", levelsSession("without Utils"));
 });
-after(() => s?.close());
+after(() => s && inTime("the end", s.close()));
+const restart = () => inTime("the restart", s.h.restart(context));
 
 /** The agent proposes a project, or `project` again; its id. */
 async function propose(objective: string, project?: ProjectId): Promise<ProjectId> {
@@ -34,14 +47,19 @@ async function propose(objective: string, project?: ProjectId): Promise<ProjectI
 		fauxAssistantMessage([fauxToolCall("codemode", { code })], { stopReason: "toolUse" }),
 		...Array.from({ length: 5 }, () => fauxAssistantMessage("Done.")),
 	]);
-	await s.h.ask("go", context);
+	await inTime("the agent's turn", s.h.ask("go", context));
 	const { text, isError } = s.h.results().at(-1)!;
 	assert.equal(isError, false, text);
 	return /"project":\s*"([^"]+)"/.exec(text)![1] as ProjectId;
 }
 
 const asOwner = async <T>(act: (ctx: Ctx<PiRoamPrincipal>) => Promise<T>) =>
-	(await s.server.client(await owner(s.server, context), context)).root(act, context);
+	inTime(
+		"a person's step",
+		owner(s.server, context)
+			.then((person) => s.server.client(person, context))
+			.then((client) => client.root(act, context)),
+	);
 
 /** A person's step on the revision of `project` there is now. */
 const decide = (project: ProjectId, step: "approve" | "sendBack") =>
@@ -66,15 +84,14 @@ const cards = () =>
 let earlier: readonly RequestId[] = [];
 const fresh = async () => (await cards()).filter(({ request }) => !earlier.includes(request));
 const begin = async () => {
-	earlier = (await cards()).map(({ request }) => request);
+	earlier = (await inTime("the cards", cards())).map(({ request }) => request);
 };
 /** Waits until the case's cards are `wanted`. */
 async function become(...wanted: string[]) {
-	const limit = within(`the cards ${wanted.join()}`, context);
-	for (;;) {
-		const now = (await fresh()).map(({ status }) => status);
+	for (const end = Date.now() + 20_000; ; await sleep(50, context)) {
+		const now = (await inTime("the cards", fresh())).map(({ status }) => status);
 		if (now.join() === wanted.join()) return;
-		await sleep(50, limit).catch(() => assert.deepEqual(now, wanted));
+		if (Date.now() > end) assert.deepEqual(now, wanted);
 	}
 }
 
@@ -123,10 +140,10 @@ it("keeps one card over a restart, and closes it when the project is decided dur
 	await begin();
 	const project = await propose("Kept");
 	await become("open");
-	await s.h.restart(context);
+	await restart();
 	await sleep(1_000, context);
 	await become("open");
-	const restarted = s.h.restart(context);
+	const restarted = restart();
 	await decide(project, "approve");
 	await restarted;
 	await become("closed");
@@ -137,14 +154,15 @@ it("finds the card again that a worker raised right before it ended, and closes 
 	const project = await propose("Noted");
 	await become("open");
 	// As it is noted before the raise is answered.
-	const { durable } = await s.h.harness(context);
-	await durable.commit(async (tx) => {
+	const { durable } = await inTime("the harness", s.h.harness(context));
+	const noted = durable.commit(async (tx) => {
 		const { cards } = await tx.doc(CardsDoc);
 		const mine = Object.values(cards).filter((card) => card.project === project);
 		assert.equal(mine.length, 1);
 		for (const card of mine) delete card.request;
 	}, context);
-	await s.h.restart(context);
+	await inTime("the note", noted);
+	await restart();
 	await sleep(1_000, context);
 	await become("open");
 	await decide(project, "approve");
@@ -160,7 +178,6 @@ async function readable(project: ProjectId, may: boolean) {
 		if (may) await share.unsetRole({ party, thing: project }, ctx);
 		else await share.setRole({ party, role: "none", thing: project }, ctx);
 	});
-	const limit = within(may ? "it read again" : "it unreadable", context);
 	const reads = () =>
 		s.h.host
 			.root(async (ctx) => {
@@ -168,7 +185,10 @@ async function readable(project: ProjectId, may: boolean) {
 				return withTicks(ref, "read") !== undefined;
 			}, context)
 			.catch(() => false);
-	while ((await reads()) !== may) await sleep(50, limit);
+	const changed = async () => {
+		while ((await reads()) !== may) await sleep(50, context);
+	};
+	await inTime(may ? "it read again" : "it unreadable", changed());
 }
 
 it("keeps the card of a project that can't be read for a while, and closes it once that is known to be decided", async () => {
@@ -176,7 +196,7 @@ it("keeps the card of a project that can't be read for a while, and closes it on
 	const project = await propose("Unreadable");
 	await become("open");
 	await readable(project, false);
-	await s.h.restart(context);
+	await restart();
 	await sleep(2_500, context);
 	await become("open");
 	await decide(project, "approve");
@@ -209,4 +229,36 @@ it("cuts a long goal on the card", async () => {
 		withTicks(await ctx.get(Request, { request }), "view")!.read({}, ctx),
 	);
 	assert.equal(description, `${"x".repeat(299)}…`);
+});
+
+it("tries a card that Pi refuses once for a change, not again and again, and goes on with the others", async (test) => {
+	await begin();
+	const project = await propose("Refused");
+	await become("open");
+	const { durable } = await inTime("the harness", s.h.harness(context));
+	const note = (change: (cards: Record<string, Card>) => void) =>
+		inTime(
+			"the note",
+			durable.commit(async (tx) => change((await tx.doc(CardsDoc)).cards), context),
+		);
+	// Before the project's own card: over, and no request of this session.
+	await note((cards) => {
+		const [[key, card]] = Object.entries(cards).filter(([, one]) => one.project === project) as [[string, Card]];
+		delete cards[key];
+		cards.refused = { ...card, revision: -1, request: "none" as RequestId };
+		cards[key] = card;
+	});
+	const said = test.mock.method(console, "error", () => {});
+	await decide(project, "approve");
+	await become("closed");
+	await sleep(1_000, context);
+	const refusals = () =>
+		said.mock.calls.filter(({ arguments: [line] }) => String(line).includes("the card of project"));
+	const before = refusals().length;
+	assert.ok(before > 0);
+	await sleep(3_500, context);
+	assert.equal(refusals().length, before);
+	await note((cards) => {
+		delete cards.refused;
+	});
 });

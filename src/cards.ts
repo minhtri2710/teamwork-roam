@@ -23,7 +23,7 @@ import { teamworkPlugin } from "../plugin.ts";
 import type { Project } from "./project.ts";
 
 /** A card: the project and revision it asks about, and the call that raises it. */
-type Card = {
+export type Card = {
 	project: ProjectId;
 	revision: number;
 	goal: string;
@@ -47,6 +47,10 @@ export const CardsDoc = defineDoc<{ cards: Record<string, Card> }>({
 const GOAL_MAX = 300;
 /** The first wait before a project that could not be read is looked at again; each next one is twice as long. */
 const AGAIN_MS = 1_000;
+
+/** Whether `error` may pass by waiting. After any other, the cards are looked at with the next change or start only. */
+const passing = (error: unknown) =>
+	isChordError(error) && !isChordError(error, "invalid") && !isChordError(error, "forbidden");
 
 type Held = { readonly thing: ProjectId; readonly depth: number; readonly project: NativeWatchable<Project> };
 
@@ -130,7 +134,7 @@ export class ApprovalCards {
 				const all = await this.#next(() => this.#tidy(context)).catch((error) => {
 					context.abortSignal?.throwIfAborted();
 					reportError("teamwork: the projects' cards", error, context);
-					return false;
+					return !passing(error);
 				});
 				if (all) return;
 				await sleep(wait, context);
@@ -138,7 +142,7 @@ export class ApprovalCards {
 		});
 	}
 
-	/** Raises the cards that are only noted, and closes those that ask about nothing any more; false: not all were seen. */
+	/** Raises the cards that are only noted, and closes those that ask about nothing any more; false: look again soon. */
 	async #tidy(context: Context): Promise<boolean> {
 		context.abortSignal?.throwIfAborted();
 		const { durable } = await this.#open(context);
@@ -152,21 +156,28 @@ export class ApprovalCards {
 			}
 			const over = now === "over" || now.revision !== card.revision;
 			if (!over && card.request !== undefined) continue;
-			const request = await host.root(async (ctx) => {
-				const writes = await ctx.get(SessionRequestWrites, { session });
-				const { project, revision, goal, conversation, toolCall, invocation } = card;
-				const input = { project, revision, goal };
-				const origin = { conversation, toolCall };
-				const raise = { type: ApprovalCard.name, input, why: "", origin, invocation };
-				const id = card.request ?? (await writes.raise(raise, ctx)).request;
-				if (over) await writes.withdraw({ request: id }, ctx);
-				return id;
-			}, context);
-			await durable.commit(async (tx) => {
-				const { cards } = await tx.doc(CardsDoc);
-				if (over) delete cards[key];
-				else cards[key] = { ...card, request };
-			}, context);
+			try {
+				const request = await host.root(async (ctx) => {
+					const writes = await ctx.get(SessionRequestWrites, { session });
+					const { project, revision, goal, conversation, toolCall, invocation } = card;
+					const input = { project, revision, goal };
+					const origin = { conversation, toolCall };
+					const raise = { type: ApprovalCard.name, input, why: "", origin, invocation };
+					const id = card.request ?? (await writes.raise(raise, ctx)).request;
+					if (over) await writes.withdraw({ request: id }, ctx);
+					return id;
+				}, context);
+				await durable.commit(async (tx) => {
+					const { cards } = await tx.doc(CardsDoc);
+					if (over) delete cards[key];
+					else cards[key] = { ...card, request };
+				}, context);
+			} catch (error) {
+				context.abortSignal?.throwIfAborted();
+				reportError(`teamwork: the card of project ${card.project}`, error, context);
+				// The others go on.
+				if (passing(error)) all = false;
+			}
 		}
 		return all;
 	}
