@@ -154,6 +154,24 @@ for (const gap of GAPS)
 		}
 	});
 
+it("stops a stopped project once on a double press, and again by a later one", async () => {
+	const { page, decisions } = await opened(second, "participant");
+	await page.user.click(page.screen.getByRole("button", { name: "Stop" }));
+	await waitFor(() => assert.deepEqual(steps(), ["resume", "stop"]));
+	for (const [round, gap] of GAPS.entries()) {
+		await settled();
+		await page.loaded();
+		await twice(page, "Stop", gap);
+		await settled();
+		await page.loaded();
+		assert.deepEqual(
+			decisions().map(([method]) => method),
+			Array.from({ length: round + 2 }, () => "stop"),
+			`${gap} ms`,
+		);
+	}
+});
+
 it("stops a project while its agent keeps changing it", async () => {
 	const { page, made, decisions } = await opened(second, "participant");
 	const { revision } = await stored(made);
