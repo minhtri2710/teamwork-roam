@@ -44,6 +44,8 @@ ends the submission: that is no FAIL and costs no round, and the agent can submi
   of its 30 days.
 - When an approval or a send-back could not be told to the agent and was taken back, the project waits again, without a
   card. A project that waited before this version has none either.
+- After going back to a version without the card, an open card stays in the Inbox, where it can't be answered or
+  declined; the project is decided on its own page. Back in this version the card works again.
 - Reviewers are told to change nothing, but they can run commands, so nothing stops a command that changes files.
 - While subagents own paths, `edit` and `write` are refused outside them. Shell commands are not checked.
   Where owners in two projects overlap, the deeper path counts; for the same path, the first project.

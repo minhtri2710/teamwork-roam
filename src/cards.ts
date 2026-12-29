@@ -22,11 +22,11 @@ import { ApprovalCard, type ProjectId, ProjectKind } from "../contract.ts";
 import { teamworkPlugin } from "../plugin.ts";
 import type { Project } from "./project.ts";
 
-/** A card: the project and revision it asks about, and the call that raises it. */
+/** A card: the project it asks about, and the call that raises it. */
 export type Card = {
 	project: ProjectId;
-	revision: number;
-	goal: string;
+	/** Missing until the project could be read. */
+	asks?: { revision: number; goal: string };
 	conversation: string;
 	toolCall: string;
 	invocation: string;
@@ -79,22 +79,16 @@ export class ApprovalCards {
 	async raise(project: ProjectId, api: ToolExecutionApi, context: Context): Promise<void> {
 		try {
 			await this.#next(async () => {
-				const now = await this.#stateOf(project, context);
-				if (now === "unknown") throw new Error(`${project} can't be read`);
-				if (now !== "over") {
-					const signs = [...now.request.objective];
-					const goal = signs.length > GOAL_MAX ? `${signs.slice(0, GOAL_MAX - 1).join("")}…` : signs.join("");
-					const call = {
-						conversation: String(api.conversationId),
-						toolCall: api.callId,
-						invocation: String(api.taskId),
-					};
-					const { durable } = await this.#open(context);
-					await durable.commit(async (tx) => {
-						const { cards } = await tx.doc(CardsDoc);
-						cards[Object.values(call).join(":")] = { project, revision: now.revision, goal, ...call };
-					}, context);
-				}
+				const call = {
+					conversation: String(api.conversationId),
+					toolCall: api.callId,
+					invocation: String(api.taskId),
+				};
+				const { durable } = await this.#open(context);
+				await durable.commit(async (tx) => {
+					const { cards } = await tx.doc(CardsDoc);
+					cards[Object.values(call).join(":")] = { project, ...call };
+				}, context);
 				if (!(await this.#tidy(context))) this.#look();
 			});
 		} catch (error) {
@@ -154,13 +148,33 @@ export class ApprovalCards {
 				all = false;
 				continue;
 			}
-			const over = now === "over" || now.revision !== card.revision;
+			let { asks } = card;
+			if (asks === undefined) {
+				if (now !== "over") {
+					const signs = [...now.request.objective];
+					const goal = signs.length > GOAL_MAX ? `${signs.slice(0, GOAL_MAX - 1).join("")}…` : signs.join("");
+					asks = { revision: now.revision, goal };
+				}
+				const first = await durable.commit(async (tx) => {
+					const { cards } = await tx.doc(CardsDoc);
+					// Another call's card may ask about this revision already.
+					const asked = Object.values(cards).some(
+						(one) =>
+							one.project === card.project && one.asks !== undefined && one.asks.revision === asks?.revision,
+					);
+					if (asks === undefined || asked) delete cards[key];
+					else cards[key] = { ...card, asks };
+					return !asked;
+				}, context);
+				if (asks === undefined || !first) continue;
+			}
+			const over = now === "over" || now.revision !== asks.revision;
 			if (!over && card.request !== undefined) continue;
 			try {
 				const request = await host.root(async (ctx) => {
 					const writes = await ctx.get(SessionRequestWrites, { session });
-					const { project, revision, goal, conversation, toolCall, invocation } = card;
-					const input = { project, revision, goal };
+					const { project, conversation, toolCall, invocation } = card;
+					const input = { project, ...asks };
 					const origin = { conversation, toolCall };
 					const raise = { type: ApprovalCard.name, input, why: "", origin, invocation };
 					const id = card.request ?? (await writes.raise(raise, ctx)).request;
@@ -170,7 +184,7 @@ export class ApprovalCards {
 				await durable.commit(async (tx) => {
 					const { cards } = await tx.doc(CardsDoc);
 					if (over) delete cards[key];
-					else cards[key] = { ...card, request };
+					else cards[key] = { ...card, asks, request };
 				}, context);
 			} catch (error) {
 				context.abortSignal?.throwIfAborted();

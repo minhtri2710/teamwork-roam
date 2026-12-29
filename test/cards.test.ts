@@ -1,10 +1,13 @@
 // The cards of projects that wait for approval, in a real session worker: one for the request there is now, closed once
 // the project is decided, changed or gone, also when that happened while the worker was away.
 import assert from "node:assert/strict";
-import { after, before, it } from "node:test";
+import { after, before, it, type TestContext } from "node:test";
 import {
+	type Context,
 	type Ctx,
 	BACKGROUND_CONTEXT as context,
+	forbidden,
+	ManagedThingsList,
 	type PiRoamPrincipal,
 	Request,
 	type RequestId,
@@ -195,6 +198,52 @@ it("keeps the card of a project that can't be read for a while, and closes it on
 	await become("closed");
 });
 
+/** Until `end`, the worker can't tell what a project is, as when the server can't be reached. */
+function blind(test: TestContext) {
+	const { host } = s.h;
+	const root = host.root.bind(host);
+	// By name: the plugin's script has its own copy of the contract.
+	const hidden: string[] = [ProjectKind.contract.name, ManagedThingsList.name];
+	let refused = 0;
+	const mock = test.mock.method(host, "root", (act: (ctx: Ctx<PiRoamPrincipal>) => Promise<unknown>, from: Context) =>
+		root(async (ctx) => {
+			const get = ctx.get.bind(ctx) as (contract: { name: string }, params: unknown) => unknown;
+			const seen = (contract: { name: string }, params: unknown) => {
+				if (hidden.includes(contract.name)) {
+					refused++;
+					throw forbidden("not now");
+				}
+				return get(contract, params);
+			};
+			Object.defineProperty(ctx, "get", { value: seen });
+			return act(ctx);
+		}, from),
+	);
+	return { refused: () => refused, end: () => mock.mock.restore() };
+}
+
+it("asks later with one card for a project that can't be read right after it is proposed", async (test) => {
+	await begin();
+	const blinded = blind(test);
+	const project = await propose("Not seen yet");
+	// A second call for it, not seen either.
+	const { durable } = await inTime("the harness", s.h.harness(context));
+	const noted = durable.commit(async (tx) => {
+		const { cards } = await tx.doc(CardsDoc);
+		const mine = Object.values(cards).filter((card) => card.project === project);
+		assert.equal(mine.length, 1);
+		cards.second = { ...mine[0]!, invocation: "999999" };
+	}, context);
+	await inTime("the note", noted);
+	await sleep(1_500, context);
+	await become();
+	assert.ok(blinded.refused() > 0);
+	blinded.end();
+	await become("open");
+	await decide(project, "approve");
+	await become("closed");
+});
+
 it("closes the card of a project that is removed while it can't be read", async () => {
 	await begin();
 	const project = await propose("Unreadable and gone");
@@ -234,7 +283,7 @@ it("tries a card that Pi refuses once for a change, not again and again, and goe
 	await note((cards) => {
 		const [[key, card]] = Object.entries(cards).filter(([, one]) => one.project === project) as [[string, Card]];
 		delete cards[key];
-		cards.refused = { ...card, revision: -1, request: "none" as RequestId };
+		cards.refused = { ...card, asks: { revision: -1, goal: "" }, request: "none" as RequestId };
 		cards[key] = card;
 	});
 	const said = test.mock.method(console, "error", () => {});
