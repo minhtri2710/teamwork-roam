@@ -6,8 +6,8 @@ import { cardMessages, messages } from "./messages.ts";
 import { PROJECT_READ, ProjectScreen } from "./project-view.tsx";
 
 export default defineFacet((_host, self) => {
-	self.contribute(Translations, messages.translations);
-	self.contribute(Translations, cardMessages.translations);
+	// Once: Chord refuses a second contribution to the same registry.
+	self.contribute(Translations, [...messages.translations, ...cardMessages.translations]);
 	requestForm(self, ApprovalCard, ApprovalForm, { icon: StepsIcon });
 	thingPage(self, ProjectKind, {
 		title: messages.message("kindTitle"),
