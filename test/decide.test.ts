@@ -230,6 +230,67 @@ it("stops the project by the second of two stops when the first could not be sen
 	assert.equal(await told(project), 2);
 });
 
+it("stops a project whose resume is still being saved", async () => {
+	const project = await projectIn(session);
+	await asOwner(project, approve);
+	await asOwner(project, stop);
+	const [saving, saved] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+	// Counted as sent: an agent without a model takes in no message that comes while it works on another.
+	let sends = 0;
+	sendsThrough((send) => {
+		sends++;
+		return send();
+	});
+	const host = t.host as { root: (...args: unknown[]) => unknown };
+	const run = host.root;
+	let calls = 0;
+	host.root = async (...args) => {
+		if (++calls === 1) {
+			saving.resolve();
+			await saved.promise;
+		}
+		return run.apply(host, args);
+	};
+	const resuming = asOwner(project, resume);
+	await saving.promise;
+	const stopping = asOwner(project, stop);
+	await settled();
+	saved.resolve();
+	await Promise.all([resuming, stopping]);
+	assert.equal((await current(project)).status, "stopped");
+	assert.equal(sends, 2);
+});
+
+/** `presses` on a running project, one after the other, while the message of the first is on its way; its status then. */
+async function whileTelling(...presses: Press[]): Promise<string> {
+	const project = await projectIn(session);
+	await asOwner(project, approve);
+	const arrives = Promise.withResolvers<void>();
+	let sends = 0;
+	sendsThrough(async (send) => {
+		if (++sends === 1) await arrives.promise;
+		return send();
+	});
+	const pressed: Promise<unknown>[] = [];
+	for (const press of presses) {
+		pressed.push(asOwner(project, press));
+		await settled();
+	}
+	const { status } = await current(project);
+	arrives.resolve();
+	await Promise.all(pressed);
+	assert.equal((await current(project)).status, status);
+	return status;
+}
+
+it("stops a resumed project at once while an earlier stop is still being told", async () => {
+	assert.equal(await whileTelling(stop, resume, stop), "stopped");
+});
+
+it("keeps a project resumed that was stopped twice before, while the first stop is still being told", async () => {
+	assert.equal(await whileTelling(stop, stop, resume), "running");
+});
+
 /** `press` on a server that stops with its message to the agent on the way (`before` or `after` it was heard), then `start`. */
 async function cutOff(
 	project: ProjectId,
@@ -251,6 +312,7 @@ async function cutOff(
 type Press = (held: Decider, ctx: Ctx<PiRoamPrincipal>) => Promise<unknown>;
 const approve: Press = (it, ctx) => it.approve({ revision: 1 }, ctx);
 const stop: Press = (it, ctx) => it.stop({ note: "" }, ctx);
+const resume: Press = (it, ctx) => it.resume({ note: "" }, ctx);
 
 const DECISIONS: readonly (readonly [name: string, before: readonly Press[], press: Press, status: string])[] = [
 	["an approval", [], approve, "running"],
