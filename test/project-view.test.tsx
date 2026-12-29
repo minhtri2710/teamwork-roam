@@ -82,7 +82,7 @@ it("sends the note typed with an approval along", async () => {
 it("shows why a project is blocked, each gate's verdict and the workers, and offers to resume it", async () => {
 	const { page } = await opened(blocked, "participant");
 	await page.screen.findByText("M1 did not pass");
-	await page.screen.findByText("M1 Greet · not passed");
+	await page.screen.findByText("M1 Greet · not finished");
 	await page.screen.findByText("critic: fail. It is rude");
 	await page.screen.findByText("Cut short, without verdicts.");
 	await page.screen.findByText("ann: src/a");
@@ -107,7 +107,7 @@ it("puts the current milestone first", async () => {
 		["M2", "M1"],
 	);
 	await page.user.click(page.screen.getByRole("button", { name: "Stop" }));
-	await page.screen.findByText("M2 Again · not passed");
+	await page.screen.findByText("M2 Again · not finished");
 	page.screen.getByText("M1 Greet · passed");
 	await page.loaded();
 });
