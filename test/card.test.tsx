@@ -4,10 +4,11 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import { BACKGROUND_CONTEXT, Request, withTicks } from "@earendil-works/pi-roam/v1";
 import { componentPage } from "@earendil-works/pi-roam/v1/testing/component";
-import { RequestCard } from "@earendil-works/pi-roam/v1/web";
+import { PageView, RequestCard, usePageView } from "@earendil-works/pi-roam/v1/web";
 import { waitFor } from "@testing-library/dom";
 import { ProjectKind } from "../contract.ts";
 import { proposed } from "./card.node.ts";
+import { stored } from "./project-view.node.ts";
 
 /** A wait that fails by itself. */
 const SOON = { timeout: 5_000 };
@@ -21,9 +22,19 @@ async function opened(language = "en", goal = "A polite greeter") {
 		builtIns: ["things", "transcript", "mentions", "preferences", "subagents", "sessions"],
 	});
 	const { thing, request, at } = await proposed(page.team, goal);
-	page.render(<RequestCard at={at} request={request} />);
+	/** The card, and the project's page in its place once that is opened. */
+	function Page() {
+		const shown = usePageView();
+		if (shown.kind === "target") return <PageView current page={shown} />;
+		return (
+			<div data-test-card="">
+				<RequestCard at={at} request={request} />
+			</div>
+		);
+	}
+	page.render(<Page />);
 	await page.loaded();
-	return { page, thing, request };
+	return { page, thing, request, session: at.session };
 }
 const buttons = () => [...document.querySelectorAll("[data-teamwork-card] button")].map((one) => one.textContent);
 
@@ -41,6 +52,41 @@ it("shows the goal and leads to the project, and decides nothing", async () => {
 	);
 	assert.deepEqual(decided, []);
 });
+
+for (const width of [380, 1200])
+	for (const name of ["Approve", "Send back"])
+		it(`decides nothing by a double press that lands on ${name}, ${width} wide`, async () => {
+			const { page, thing, session } = await opened();
+			await page.setViewport({ width, height: 800, phone: width === 380 });
+			const press = async () => {
+				await page.user.mouse.down();
+				await page.user.mouse.up();
+			};
+			const button = (named: string) => page.screen.findByRole("button", { name: named }, SOON);
+			const middle = (one: Element) => {
+				const { left, top, width, height } = one.getBoundingClientRect();
+				return { x: left + width / 2, y: top + height / 2 };
+			};
+			await page.user.click(await button("Open the project"));
+			const there = middle(await button(name));
+			await page.loaded();
+			history.back();
+			const from = middle(await button("Open the project"));
+			// Where the button of the page it opens will be.
+			document.querySelector<HTMLElement>("[data-test-card]")!.style.transform =
+				`translate(${there.x - from.x}px, ${there.y - from.y}px)`;
+			await page.user.mouse.move(await button("Open the project"));
+			await press();
+			const deciding = await button(name);
+			assert.equal(document.elementFromPoint(there.x, there.y)?.closest("button"), deciding);
+			await press();
+			await page.loaded();
+			const sent = page.calls.log.filter(
+				({ contract, method }) => contract === ProjectKind.name && ["approve", "sendBack"].includes(method),
+			);
+			assert.deepEqual(sent, []);
+			assert.equal((await stored({ session, thing })).status, "draft");
+		});
 
 it("speaks Vietnamese", async () => {
 	const { page } = await opened("vi");

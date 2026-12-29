@@ -13,9 +13,10 @@ import {
 	Workspace,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
-import { agentAsks, owner, within } from "@earendil-works/pi-roam/v1/testing";
+import { owner, within } from "@earendil-works/pi-roam/v1/testing";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-roam/v1/worker";
 import { ApprovalCard, type ProjectId, ProjectKind } from "../contract.ts";
+import { CardsDoc } from "../src/cards.ts";
 import { type LevelsSession, levelsSession } from "./levels-session.ts";
 
 let s: LevelsSession;
@@ -131,16 +132,72 @@ it("keeps one card over a restart, and closes it when the project is decided dur
 	await become("closed");
 });
 
-it("closes a card that a worker raised right before it ended, without having noted it", async () => {
+it("finds the card again that a worker raised right before it ended, and closes it with its project", async () => {
 	await begin();
 	const project = await propose("Noted");
 	await become("open");
-	const input = { project, revision: 1, goal: "Not noted" };
-	await agentAsks(s.server.host, s.h.session, ApprovalCard, { input, why: "" }, context);
-	await become("open", "open");
+	// As it is noted before the raise is answered.
+	const { durable } = await s.h.harness(context);
+	await durable.commit(async (tx) => {
+		const { cards } = await tx.doc(CardsDoc);
+		const mine = Object.values(cards).filter((card) => card.project === project);
+		assert.equal(mine.length, 1);
+		for (const card of mine) delete card.request;
+	}, context);
 	await s.h.restart(context);
-	await become("open", "closed");
+	await sleep(1_000, context);
+	await become("open");
+	await decide(project, "approve");
+	await become("closed");
 	assert.deepEqual(s.h.errors, []);
+});
+
+/** Takes the session's agents out of `project`, or lets them in again. */
+async function readable(project: ProjectId, may: boolean) {
+	const party = { kind: "agent", session: s.h.session } as const;
+	await asOwner(async (ctx) => {
+		const share = withTicks(await ctx.get(Workspace, { workspace: s.h.workspace }), "share")!;
+		if (may) await share.unsetRole({ party, thing: project }, ctx);
+		else await share.setRole({ party, role: "none", thing: project }, ctx);
+	});
+	const limit = within(may ? "it read again" : "it unreadable", context);
+	const reads = () =>
+		s.h.host
+			.root(async (ctx) => {
+				const ref = await ctx.get(ProjectKind.contract, { workspace: s.h.workspace, thing: project });
+				return withTicks(ref, "read") !== undefined;
+			}, context)
+			.catch(() => false);
+	while ((await reads()) !== may) await sleep(50, limit);
+}
+
+it("keeps the card of a project that can't be read for a while, and closes it once that is known to be decided", async () => {
+	await begin();
+	const project = await propose("Unreadable");
+	await become("open");
+	await readable(project, false);
+	await s.h.restart(context);
+	await sleep(2_500, context);
+	await become("open");
+	await decide(project, "approve");
+	await sleep(2_500, context);
+	await become("open");
+	await readable(project, true);
+	await become("closed");
+});
+
+it("closes the card of a project that is removed while it can't be read", async () => {
+	await begin();
+	const project = await propose("Unreadable and gone");
+	await become("open");
+	await readable(project, false);
+	await sleep(1_500, context);
+	await become("open");
+	await asOwner(async (ctx) => {
+		const place = withTicks(await ctx.get(Workspace, { workspace: s.h.workspace }), "move")!;
+		await place.removeThing({ thing: project }, ctx);
+	});
+	await become("closed");
 });
 
 it("cuts a long goal on the card", async () => {

@@ -38,8 +38,10 @@ ends the submission: that is no FAIL and costs no round, and the agent can submi
 ## Limits
 
 - The card closes once its project is approved, sent back, changed or removed; a new proposal brings a new one. The
-  session's worker closes it: when a project is removed while that sleeps, the card says it can't be reached until the
-  session runs again. **Decline** in the Inbox's own menu closes the card only, and so does the end of its 30 days.
+  session's worker closes it, and only when it knows of that: while the session's agents can't read a project, its card
+  stays, also when you have decided. When a project is removed while the session sleeps, the card says it can't be
+  reached until the session runs again. **Decline** in the Inbox's own menu closes the card only, and so does the end
+  of its 30 days.
 - When an approval or a send-back could not be told to the agent and was taken back, the project waits again, without a
   card. A project that waited before this version has none either.
 - Reviewers are told to change nothing, but they can run commands, so nothing stops a command that changes files.

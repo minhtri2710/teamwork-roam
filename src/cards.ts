@@ -1,33 +1,41 @@
-// The cards of projects that wait for a person's approval: raised by `propose`, closed here once their project was
-// decided, changed or is gone, also when that happened while the worker was away.
+// The cards of projects that wait for a person's approval: raised by `propose`, closed here once their project is known to
+// be decided, changed or gone, also when that happened while the worker was away.
 import {
 	type Context,
 	isChordError,
+	ManagedThingsList,
 	type NativeWatchable,
 	type RequestId,
 	reportError,
 	type Self,
-	SessionRequests,
 	SessionRequestWrites,
+	sleep,
 	until,
 	untilAborted,
+	Workspace,
 	withCancel,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
-import {
-	defineDoc,
-	raiseAsAgents,
-	type ToolExecutionApi,
-	WorkerRuntime,
-	withRequestInvocation,
-} from "@earendil-works/pi-roam/v1/worker";
+import { defineDoc, type ToolExecutionApi, WorkerRuntime } from "@earendil-works/pi-roam/v1/worker";
 import { SessionHarness } from "@earendil-works/pi-roam/v1/worker/harness";
 import { ApprovalCard, type ProjectId, ProjectKind } from "../contract.ts";
 import { teamworkPlugin } from "../plugin.ts";
 import type { Project } from "./project.ts";
 
-/** The cards not known to be closed, each with the project and the revision it asks about. */
-const CardsDoc = defineDoc<{ cards: Record<string, { project: ProjectId; revision: number }> }>({
+/** A card: the project and revision it asks about, and the call that raises it. */
+type Card = {
+	project: ProjectId;
+	revision: number;
+	goal: string;
+	conversation: string;
+	toolCall: string;
+	invocation: string;
+	/** Missing until it is known to be raised. Raised again for the same call, it is the same request. */
+	request?: RequestId;
+};
+
+/** The cards not known to be closed, by their call. Each is noted before it is raised, so that none is forgotten. */
+export const CardsDoc = defineDoc<{ cards: Record<string, Card> }>({
 	kind: teamworkPlugin.id("cards"),
 	version: 1,
 	scope: "session",
@@ -37,6 +45,8 @@ const CardsDoc = defineDoc<{ cards: Record<string, { project: ProjectId; revisio
 
 /** How much of a long goal the card shows; the project has all of it. */
 const GOAL_MAX = 300;
+/** The first wait before a project that could not be read is looked at again; each next one is twice as long. */
+const AGAIN_MS = 1_000;
 
 type Held = { readonly thing: ProjectId; readonly depth: number; readonly project: NativeWatchable<Project> };
 
@@ -46,9 +56,9 @@ export class ApprovalCards {
 	#live: Context | undefined;
 	#held: readonly Held[] = [];
 	#stop = () => {};
-	/** One at a time: a card being raised is not in the document yet. */
+	#stopLook = () => {};
+	/** One at a time: two could raise or close the same card. */
 	#queue: Promise<unknown> = Promise.resolve();
-	#swept = false;
 
 	constructor(self: Self) {
 		this.#harness = self.registry(SessionHarness);
@@ -65,26 +75,28 @@ export class ApprovalCards {
 	async raise(project: ProjectId, api: ToolExecutionApi, context: Context): Promise<void> {
 		try {
 			await this.#next(async () => {
-				const now = await this.#waiting(project, context);
-				if (now !== undefined) {
-					const { revision } = now;
+				const now = await this.#stateOf(project, context);
+				if (now === "unknown") throw new Error(`${project} can't be read`);
+				if (now !== "over") {
 					const signs = [...now.request.objective];
 					const goal = signs.length > GOAL_MAX ? `${signs.slice(0, GOAL_MAX - 1).join("")}…` : signs.join("");
-					const { request } = await raiseAsAgents(
-						ApprovalCard,
-						{ input: { project, revision, goal }, why: "" },
-						withRequestInvocation(api, context),
-					);
+					const call = {
+						conversation: String(api.conversationId),
+						toolCall: api.callId,
+						invocation: String(api.taskId),
+					};
 					const { durable } = await this.#open(context);
 					await durable.commit(async (tx) => {
-						(await tx.doc(CardsDoc)).cards[request] = { project, revision };
+						const { cards } = await tx.doc(CardsDoc);
+						cards[Object.values(call).join(":")] = { project, revision: now.revision, goal, ...call };
 					}, context);
 				}
-				await this.#tidy(context);
+				if (!(await this.#tidy(context))) this.#look();
 			});
 		} catch (error) {
 			context.abortSignal?.throwIfAborted();
 			reportError("teamwork: a project's card", error, context);
+			this.#look();
 		}
 	}
 
@@ -95,65 +107,96 @@ export class ApprovalCards {
 		if (this.#live === undefined) return;
 		const { context, cancel } = withCancel(this.#live);
 		this.#stop = () => cancel();
-		const tidy = () => this.#run(context, () => this.#next(() => this.#tidy(context)));
-		tidy();
+		this.#look();
 		for (const { project } of held)
 			this.#run(context, async () => {
 				const watch = await project.watch(context);
 				watch.start(async (call) => {
-					if (call.kind === "value") tidy();
+					if (call.kind === "value") this.#look();
 				});
 				// Changed before the watch began.
-				tidy();
+				this.#look();
 			});
 	}
 
-	/** Closes the cards that ask about nothing any more. */
-	async #tidy(context: Context): Promise<void> {
-		const { durable } = await this.#open(context);
-		const { host, session } = this.#runtime.value;
-		const cards = (await durable.snapshot(CardsDoc, context))?.cards ?? {};
-		const known = Object.keys(cards) as RequestId[];
-		const over: RequestId[] = [];
-		if (!this.#swept) {
-			// Raised right before the worker ended, so the document never heard of it.
-			const { rows } = await host.root(
-				async (ctx) => (await ctx.get(SessionRequests, { session })).page({ closed: false, limit: 100 }, ctx),
-				context,
-			);
-			for (const { request, type } of rows)
-				if (type === ApprovalCard.name && cards[request] === undefined) over.push(request);
-		}
-		for (const request of known) {
-			const { project, revision } = cards[request]!;
-			if ((await this.#waiting(project, context))?.revision !== revision) over.push(request);
-		}
-		if (over.length > 0) {
-			await host.root(async (ctx) => {
-				const writes = await ctx.get(SessionRequestWrites, { session });
-				for (const request of over) await writes.withdraw({ request }, ctx);
-			}, context);
-			await durable.commit(async (tx) => {
-				const doc = await tx.doc(CardsDoc);
-				for (const request of over) delete doc.cards[request];
-			}, context);
-		}
-		this.#swept = true;
+	/** Looks at all cards now, and again later while a project can't be read: ever more seldom, so the worker may sleep. */
+	#look(): void {
+		this.#stopLook();
+		if (this.#live === undefined) return;
+		const { context, cancel } = withCancel(this.#live);
+		this.#stopLook = () => cancel();
+		this.#run(context, async () => {
+			for (let wait = AGAIN_MS; ; wait *= 2) {
+				const all = await this.#next(() => this.#tidy(context)).catch((error) => {
+					context.abortSignal?.throwIfAborted();
+					reportError("teamwork: the projects' cards", error, context);
+					return false;
+				});
+				if (all) return;
+				await sleep(wait, context);
+			}
+		});
 	}
 
-	/** Project `thing` as the server has it, if it lives in this session and waits for a person's approval. */
-	async #waiting(thing: ProjectId, context: Context): Promise<Project | undefined> {
-		if (this.#held.some((one) => one.thing === thing && one.depth !== 0)) return undefined;
+	/** Raises the cards that are only noted, and closes those that ask about nothing any more; false: not all were seen. */
+	async #tidy(context: Context): Promise<boolean> {
+		context.abortSignal?.throwIfAborted();
+		const { durable } = await this.#open(context);
 		const { host, session } = this.#runtime.value;
+		let all = true;
+		for (const [key, card] of Object.entries((await durable.snapshot(CardsDoc, context))?.cards ?? {})) {
+			const now = await this.#stateOf(card.project, context);
+			if (now === "unknown") {
+				all = false;
+				continue;
+			}
+			const over = now === "over" || now.revision !== card.revision;
+			if (!over && card.request !== undefined) continue;
+			const request = await host.root(async (ctx) => {
+				const writes = await ctx.get(SessionRequestWrites, { session });
+				const { project, revision, goal, conversation, toolCall, invocation } = card;
+				const input = { project, revision, goal };
+				const origin = { conversation, toolCall };
+				const raise = { type: ApprovalCard.name, input, why: "", origin, invocation };
+				const id = card.request ?? (await writes.raise(raise, ctx)).request;
+				if (over) await writes.withdraw({ request: id }, ctx);
+				return id;
+			}, context);
+			await durable.commit(async (tx) => {
+				const { cards } = await tx.doc(CardsDoc);
+				if (over) delete cards[key];
+				else cards[key] = { ...card, request };
+			}, context);
+		}
+		return all;
+	}
+
+	/** Project `thing` while it waits here for a person's approval; `unknown` when nobody can say now. */
+	async #stateOf(thing: ProjectId, context: Context): Promise<Project | "over" | "unknown"> {
+		if (this.#held.some((one) => one.thing === thing && one.depth !== 0)) return "over";
+		const { host, session: workspace } = this.#runtime.value;
 		try {
 			const now = await host.root(async (ctx) => {
-				const ref = await ctx.get(ProjectKind.contract, { workspace: session, thing });
+				const ref = await ctx.get(ProjectKind.contract, { workspace, thing });
 				return withTicks(ref, "read")?.project.value;
 			}, context);
-			return now?.status === "draft" && now.note === null ? now : undefined;
+			if (now !== undefined) return now.status === "draft" && now.note === null ? now : "over";
 		} catch (error) {
-			if (isChordError(error) && error.code === "forbidden") return undefined;
-			throw error;
+			if (!isChordError(error)) throw error;
+			context.abortSignal?.throwIfAborted();
+		}
+		// Removed, or only not to be read: who may move things here is shown also those they can't read.
+		try {
+			return await host.root(async (ctx) => {
+				const { list } = await ctx.get(ManagedThingsList, { workspace, kind: ProjectKind.name, from: "here" });
+				const { rows } = await until(list, () => true, ctx);
+				const sees = withTicks(await ctx.get(Workspace, { workspace }), "move") !== undefined;
+				return sees && rows.every((row) => row.thing !== thing) ? "over" : "unknown";
+			}, context);
+		} catch (error) {
+			if (!isChordError(error)) throw error;
+			context.abortSignal?.throwIfAborted();
+			return "unknown";
 		}
 	}
 
@@ -165,8 +208,7 @@ export class ApprovalCards {
 
 	#run(context: Context, act: () => Promise<void>): void {
 		act().catch((error) => {
-			// They stay in the document for the next change or the worker's next start.
-			if (context.abortSignal?.aborted !== true) reportError("teamwork: closing a project's card", error, context);
+			if (context.abortSignal?.aborted !== true) reportError("teamwork: following a project", error, context);
 		});
 	}
 
