@@ -36,6 +36,7 @@ import {
 } from "@earendil-works/pi-roam/v1/testing";
 import { type ProjectId, ProjectKind } from "../contract.ts";
 import type { Project } from "../src/project.ts";
+import { inTime } from "./in-time.ts";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 const T = "tools.beowulf__teamwork__project__";
@@ -76,10 +77,10 @@ const dir = mkdtempSync(join(tmpdir(), "teamwork-e2e-"));
 after(() => rmSync(dir, { recursive: true, force: true }));
 
 beforeEach(async () => {
-	t = await testServer({ plugins: [ROOT, TEST_MODEL_PROVIDER] }, context);
-	owner = await machineOwner(t, context);
+	t = await inTime("the server", testServer({ plugins: [ROOT, TEST_MODEL_PROVIDER] }, context));
+	owner = await inTime("the owner", machineOwner(t, context));
 });
-afterEach(() => t?.close(context));
+afterEach(() => t && inTime("the end", t.close(context)));
 
 it("runs a project from the request to done", async () => {
 	const session = await sessionSaying([PROPOSE, "Proposed.", REVISE, "Proposed again.", WORK, "All done."]);
@@ -98,7 +99,7 @@ it("runs a project from the request to done", async () => {
 	// A restart that cuts its last answer off would leave that answer to the approval, in place of the work.
 	await idle(session);
 
-	t = await t.restart(context);
+	t = await inTime("the restart", t.restart(context));
 	assert.deepEqual(await reaches(session, project, () => true), again, "kept across a server restart");
 
 	await decide(session, project, (it, ctx) => it.approve({ revision: again.revision }, ctx));
@@ -141,10 +142,10 @@ async function busy(log: string) {
 it("ends a stopped project's workers and reviewers, and no other subagent, also when the person leaves", async () => {
 	const { session, project, logged } = await busy(join(dir, "stop"));
 	const left = withCancel(context);
-	const stopping = decide(session, project, (it, ctx) => it.stop({ note: "" }, ctx), left.context).catch(() => {});
+	const stopping = deciding(session, project, (it, ctx) => it.stop({ note: "" }, ctx), left.context).catch(() => {});
 	await reaches(session, project, ({ status }) => status === "stopped");
 	left.cancel(new Error("left"));
-	await stopping;
+	await inTime("the stop", stopping);
 	for (let i = 0; i < 90 && !logged().includes("guest ended"); i++) await sleep(100, context);
 	await sleep(1000, context);
 	assert.deepEqual(logged(), ["eve", "guest", "guest ended", "reviewer", "reviewer", "reviewer"]);
@@ -152,10 +153,10 @@ it("ends a stopped project's workers and reviewers, and no other subagent, also 
 
 it("goes on with nothing after a restart in the middle of a stop, and takes a second stop", async () => {
 	const { session, project, logged } = await busy(join(dir, "restart"));
-	const stopping = decide(session, project, (it, ctx) => it.stop({ note: "" }, ctx)).catch(() => {});
+	const stopping = deciding(session, project, (it, ctx) => it.stop({ note: "" }, ctx)).catch(() => {});
 	await reaches(session, project, ({ status }) => status === "stopped");
-	t = await t.restart(context);
-	await stopping;
+	t = await inTime("the restart", t.restart(context));
+	await inTime("the stop", stopping);
 	await decide(session, project, (it, ctx) => it.stop({ note: "" }, ctx));
 	await sleep(8000, context);
 	const ended = logged().filter((line) => line.endsWith("ended") && line !== "guest ended");
@@ -165,9 +166,10 @@ it("goes on with nothing after a restart in the middle of a stop, and takes a se
 
 it("ends the reviewers of a submission that was stopped, and leaves the workers", async () => {
 	const { session, project, logged } = await busy(join(dir, "abort"));
-	await asOwner(async (ctx) => {
+	const aborting = asOwner(async (ctx) => {
 		await withTicks(await mainOf(session, ctx), "stop")!.abort(ctx);
 	});
+	await inTime("the abort", aborting);
 	const { status } = await reaches(session, project, ({ open }) => open === null);
 	assert.equal(status, "running");
 	for (let i = 0; i < 90 && !logged().includes("guest ended"); i++) await sleep(100, context);
@@ -177,24 +179,28 @@ it("ends the reviewers of a submission that was stopped, and leaves the workers"
 
 /** A session whose model answers with `answers` in turn, each of its agents from the first. */
 async function sessionSaying(answers: readonly string[]): Promise<SessionId> {
-	return t.host.root(async (ctx) => {
-		const things = await ctx.get(Things, {});
-		const by = { kind: "person", person: owner.person } as const;
-		const pi = await things.pi({}, ctx);
-		const model = await modelOf(answers);
-		const { workspace } = await makeWorkspace(
-			things,
-			SessionWorkspace,
-			{ workspace: pi, name: "Greeter", input: { model }, by },
-			ctx,
-		);
-		return sessionOf(workspace);
-	}, context);
+	return inTime(
+		"the session",
+		t.host.root(async (ctx) => {
+			const things = await ctx.get(Things, {});
+			const by = { kind: "person", person: owner.person } as const;
+			const pi = await things.pi({}, ctx);
+			const model = await modelOf(answers);
+			const { workspace } = await makeWorkspace(
+				things,
+				SessionWorkspace,
+				{ workspace: pi, name: "Greeter", input: { model }, by },
+				ctx,
+			);
+			return sessionOf(workspace);
+		}, context),
+	);
 }
 
 async function modelOf(script: readonly string[]) {
-	const workspace = await t.host.root(async (ctx) => (await ctx.get(Things, {})).pi({}, ctx), context);
-	const provider = await testModelProvider(t, { workspace, by: owner, script }, context);
+	const root = t.host.root(async (ctx) => (await ctx.get(Things, {})).pi({}, ctx), context);
+	const workspace = await inTime("the root", root);
+	const provider = await inTime("the model", testModelProvider(t, { workspace, by: owner, script }, context));
 	return { provider, model: ids.model("faux-1"), thinking: "off" } as const;
 }
 
@@ -208,41 +214,55 @@ async function mainOf(session: SessionId, ctx: Ctx<PiRoamPrincipal>) {
 
 /** Waits until no agent of the session works: an answer still to come would take the next message's place in the script. */
 async function idle(session: SessionId): Promise<void> {
-	await asOwner(async (ctx) => {
-		const things = await ctx.get(ThingsList, { workspace: session, kind: AgentKind.name, from: "" });
-		const [row] = (await until(things.list, (list) => list.rows.length > 0, within("the agent", ctx))).rows;
-		const agent = await ctx.get(AgentKind.contract, { workspace: session, thing: idOf(AgentKind, row!)! });
-		const { conversations } = withTicks(agent, "read")!;
-		const done = ({ rows }: { rows: readonly { run: { kind: string } }[] }) =>
-			rows.length > 0 && rows.every(({ run }) => run.kind === "idle");
-		await until(conversations, done, within("the end of the run", ctx));
-	});
+	await inTime(
+		"the end of the run",
+		asOwner(async (ctx) => {
+			const things = await ctx.get(ThingsList, { workspace: session, kind: AgentKind.name, from: "" });
+			const [row] = (await until(things.list, (list) => list.rows.length > 0, within("the agent", ctx))).rows;
+			const agent = await ctx.get(AgentKind.contract, { workspace: session, thing: idOf(AgentKind, row!)! });
+			const { conversations } = withTicks(agent, "read")!;
+			const done = ({ rows }: { rows: readonly { run: { kind: string } }[] }) =>
+				rows.length > 0 && rows.every(({ run }) => run.kind === "idle");
+			await until(conversations, done, within("the end of the run", ctx));
+		}),
+	);
 }
 
 async function say(session: SessionId, text: string): Promise<void> {
-	await asOwner(async (ctx) => {
-		const feed = await mainOf(session, ctx);
-		await withTicks(feed, "send")!.submit({ parts: [text], whenBusy: "steer", requestId: uuidv7() }, ctx);
-	});
+	await inTime(
+		"the message",
+		asOwner(async (ctx) => {
+			const feed = await mainOf(session, ctx);
+			await withTicks(feed, "send")!.submit({ parts: [text], whenBusy: "steer", requestId: uuidv7() }, ctx);
+		}),
+	);
 }
 
 /** The project the agent made in `session`, once it did. */
 function made(session: SessionId): Promise<ProjectId> {
-	return asOwner(async (ctx) => {
-		const things = await ctx.get(ThingsList, { workspace: session, kind: ProjectKind.name, from: "" });
-		const [row] = (await until(things.list, (list) => list.rows.length > 0, within("the project", ctx))).rows;
-		return idOf(ProjectKind, row!)!;
-	});
+	return inTime(
+		"the new project",
+		asOwner(async (ctx) => {
+			const things = await ctx.get(ThingsList, { workspace: session, kind: ProjectKind.name, from: "" });
+			const [row] = (await until(things.list, (list) => list.rows.length > 0, within("the project", ctx))).rows;
+			return idOf(ProjectKind, row!)!;
+		}),
+	);
 }
 
 function reaches(session: SessionId, thing: ProjectId, wanted: (project: Project) => boolean): Promise<Project> {
-	return asOwner(async (ctx) => {
-		const held = withTicks(await ctx.get(ProjectKind.contract, { workspace: session, thing }), "read")!;
-		return until(held.project, (project) => project !== undefined && wanted(project), within("the project", ctx));
-	});
+	return inTime(
+		"the project as awaited",
+		asOwner(async (ctx) => {
+			const held = withTicks(await ctx.get(ProjectKind.contract, { workspace: session, thing }), "read")!;
+			return until(held.project, (project) => project !== undefined && wanted(project), within("the project", ctx));
+		}),
+	);
 }
 
-function decide(
+const decide = (...step: Parameters<typeof deciding>) => inTime("a person's step", deciding(...step));
+/** As `decide`, with no deadline: for a case that drops its failure and sets one around that. */
+function deciding(
 	session: SessionId,
 	thing: ProjectId,
 	step: (it: Decider, ctx: Ctx<PiRoamPrincipal>) => Promise<null>,

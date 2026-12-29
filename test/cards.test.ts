@@ -11,25 +11,14 @@ import {
 	SessionRequests,
 	sleep,
 	Workspace,
-	withCancel,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
 import { owner } from "@earendil-works/pi-roam/v1/testing";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-roam/v1/worker";
 import { ApprovalCard, type ProjectId, ProjectKind } from "../contract.ts";
 import { type Card, CardsDoc } from "../src/cards.ts";
+import { inTime } from "./in-time.ts";
 import { type LevelsSession, levelsSession } from "./levels-session.ts";
-
-/** `work`, failing by itself once it takes too long. */
-async function inTime<T>(what: string, work: Promise<T>): Promise<T> {
-	const { context: limit, cancel } = withCancel(context);
-	const late = sleep(20_000, limit).then(() => assert.fail(`${what}: not within 20 s`));
-	try {
-		return await Promise.race([work, late]);
-	} finally {
-		cancel();
-	}
-}
 
 let s: LevelsSession;
 before(async () => {
