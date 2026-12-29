@@ -13,7 +13,7 @@ import {
 	str,
 	viewer,
 } from "@earendil-works/pi-roam/v1";
-import { messages } from "./messages.ts";
+import { cardMessages, messages } from "./messages.ts";
 import { teamworkPlugin } from "./plugin.ts";
 import { Evidence, Milestones, Project, ProjectV2, Request, RequestV2, Verdict, Worker } from "./src/project.ts";
 
@@ -79,3 +79,18 @@ export const ProjectKind = ProjectKindV2.evolve(
 
 export type ProjectId = IdOf<typeof ProjectKind>;
 export const ProjectId = str<ProjectId>();
+
+/** The card of a project that waits for approval. Nothing on it decides: it leads to the project. */
+export const ApprovalCard = teamworkPlugin.request("approval", {
+	version: 1,
+	input: obj({ project: ProjectId, revision: int(), goal: str() }),
+	answer: obj({}),
+	raisedBy: "agents",
+	workerRaise: true,
+	// The project tells the agent what the person decided; a card that closes is none of its business.
+	notice: false,
+	answeredBy: { atLeast: participant },
+	lasts: 30 * 86_400_000,
+	title: cardMessages.message("title"),
+	describe: ({ goal }) => goal,
+});

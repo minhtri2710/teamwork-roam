@@ -24,7 +24,11 @@ it("refuses edit and write, and nothing else, while it can't tell who may write"
 		const parts = plugin.contributions(ThingHarnessParts).flatMap(({ value }) => value);
 		const { part } = parts.find(({ kind, part }) => kind === ProjectKind.name && part !== undefined)!;
 		const project = { ...EMPTY, status: "running", workers: [{ name: "ann", paths: ["a"] }] };
-		const ref = { granted: new Set(["read"]), name: { value: "Owned" }, project: { value: project } };
+		const ref = {
+			granted: new Set(["read"]),
+			name: { value: "Owned" },
+			project: { value: project, watch: () => new Promise(() => {}) },
+		};
 		const { hooks } = part!([{ thing: "owned", depth: 0, ref }] as never, {} as never);
 		const gate = hooks!.map(({ handlers }) => handlers as Gate).find(({ beforeTool }) => beforeTool)!;
 		const tried = (name: string) =>

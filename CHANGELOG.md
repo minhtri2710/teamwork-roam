@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- New: a project that waits for approval also comes as a card in the conversation and the Inbox, in English and
+  Vietnamese, with its goal and **Open the project**. It can't approve, and closes once the project is decided, changed
+  or removed.
 - An approved project shows its milestones, with what the reviewers said, before its request: the current one first, the
   passed ones last.
 - The note's field is as wide as the page.

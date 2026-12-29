@@ -43,3 +43,22 @@ export const messages = teamworkPlugin.messages({
 		mayNotSend: "You may not write to this session's agent.",
 	},
 });
+
+/** The card of a project that waits for approval. */
+export const cardMessages = teamworkPlugin.messages(
+	{
+		en: {
+			title: "Project to approve",
+			open: "Open the project",
+			closed: "Only the card is closed. You decide in the project.",
+			gone: "This project can't be reached any more.",
+		},
+		vi: {
+			title: "Dự án chờ duyệt",
+			open: "Mở dự án",
+			closed: "Chỉ có thẻ được đóng. Bạn quyết định trong dự án.",
+			gone: "Không còn truy cập được dự án này.",
+		},
+	},
+	"card",
+);

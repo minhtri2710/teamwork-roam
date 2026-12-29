@@ -16,7 +16,8 @@
 
 /* The room a finger needs. */
 @media (pointer: coarse) {
-	.decision button {
+	.decision button,
+	.card button {
 		min-block-size: 44px;
 	}
 }

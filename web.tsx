@@ -1,11 +1,14 @@
 import { defineFacet, Translations } from "@earendil-works/pi-roam/v1";
-import { StepsIcon, thingPage } from "@earendil-works/pi-roam/v1/web";
-import { ProjectKind, ProjectView } from "./contract.ts";
-import { messages } from "./messages.ts";
+import { requestForm, StepsIcon, thingPage } from "@earendil-works/pi-roam/v1/web";
+import { ApprovalForm } from "./card.tsx";
+import { ApprovalCard, ProjectKind, ProjectView } from "./contract.ts";
+import { cardMessages, messages } from "./messages.ts";
 import { PROJECT_READ, ProjectScreen } from "./project-view.tsx";
 
 export default defineFacet((_host, self) => {
 	self.contribute(Translations, messages.translations);
+	self.contribute(Translations, cardMessages.translations);
+	requestForm(self, ApprovalCard, ApprovalForm, { icon: StepsIcon });
 	thingPage(self, ProjectKind, {
 		title: messages.message("kindTitle"),
 		icon: StepsIcon,

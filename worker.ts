@@ -48,6 +48,7 @@ import {
 } from "@earendil-works/pi-roam/v1/worker/harness";
 import { HALT, ProjectId, ProjectKind, Workers } from "./contract.ts";
 import { teamworkPlugin } from "./plugin.ts";
+import { ApprovalCards } from "./src/cards.ts";
 import { endedBy, FINAL_GATE, type Gate, gateTask, judge, replySchema, reviewer } from "./src/gates.ts";
 import { levelModel, unused } from "./src/levels.ts";
 import { type Claim, refusal } from "./src/ownership.ts";
@@ -76,16 +77,25 @@ const REVIEW_TOOLS = ["read", "bash", "codemode"];
 const ATTEMPTS = 5;
 
 export default defineFacet((host, self) => {
+	let cards: ApprovalCards;
 	thingTools(self, ProjectKind, {
 		description:
 			"Teamwork projects: larger work a person approves first, run in milestones that independent reviewers must pass.",
 		instructions: INSTRUCTIONS,
-		tools: ({ here }) => [propose(here), read(), plan(), own(), submit(), halt()],
+		tools: ({ here }) => [propose(here, () => cards), read(), plan(), own(), submit(), halt()],
 	});
 	contribute(host, teamworkPlugin.id("running"), (self) => {
 		const settings = self.registry(SessionSettings);
 		const harness = self.registry(SessionHarness);
+		const approvals = new ApprovalCards(self);
+		cards = approvals;
 		thingHarness(self, ProjectKind, (things) => {
+			approvals.follow(
+				things.flatMap(({ thing, depth, ref }) => {
+					const project = withTicks(ref, "read")?.project;
+					return project === undefined ? [] : [{ thing, depth, project }];
+				}),
+			);
 			const projects = () =>
 				things.flatMap(({ thing, depth, ref }) => {
 					// One from above is no project of this session: every session below would run it.
@@ -270,7 +280,7 @@ const Id = described(ProjectId, `From propose's answer or ${agentTool(Workspace.
 /** Project `project` as the agents may work on it, for one call. */
 const working = (project: ProjectId, ctx: Ctx<PiRoamPrincipal>) => getThingWith(ProjectKind, project, "work", ctx);
 
-function propose(here: SessionObjects["here"]) {
+function propose(here: SessionObjects["here"], cards: () => ApprovalCards) {
 	return defineTool({
 		name: "propose",
 		description:
@@ -279,15 +289,15 @@ function propose(here: SessionObjects["here"]) {
 		scope: "main",
 		parameters: obj({ project: opt(Id), name: str({ min: 1, max: 200 }), request: Request }),
 		structuredOutputSchema: obj({ project: ProjectId }),
-		execute: async ({ project, name, request }, _api, context) =>
-			answered({
-				project: await chord(async (ctx) => {
-					if (project === undefined)
-						return makeAsAgents(here, undefined, ProjectKind, { name, input: request }, ctx);
-					await (await working(project, ctx)).revise(request, ctx);
-					return project;
-				}, context),
-			}),
+		execute: async ({ project, name, request }, api, context) => {
+			const proposed = await chord(async (ctx) => {
+				if (project === undefined) return makeAsAgents(here, undefined, ProjectKind, { name, input: request }, ctx);
+				await (await working(project, ctx)).revise(request, ctx);
+				return project;
+			}, context);
+			await cards().raise(proposed, api, context);
+			return answered({ project: proposed });
+		},
 	});
 }
 

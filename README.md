@@ -10,7 +10,8 @@ A port of [pi-teamwork](https://github.com/minhtri2710/pi-teamwork), a Pi CLI ex
 1. In a session, ask for it: "Run this as a teamwork project: ...". The agent agrees on the goal with you, then opens a
    **project** beside the conversation: an objective, and requirements, each with how it is checked.
 2. Read it and choose **Approve**, with a note if you like, or write what to change and choose **Send back**. No work starts before you approve, and no
-   agent can approve.
+   agent can approve. A project that waits for you also comes as a card in the conversation and in your Inbox, with its
+   goal and **Open the project**. Nothing on the card decides.
 3. The agent plans milestones and works on them, with subagents where that helps. For each milestone it submits
    evidence, and the plugin starts the reviewers itself:
 
@@ -36,6 +37,11 @@ ends the submission: that is no FAIL and costs no round, and the agent can submi
 
 ## Limits
 
+- The card closes once its project is approved, sent back, changed or removed; a new proposal brings a new one. The
+  session's worker closes it: when a project is removed while that sleeps, the card says it can't be reached until the
+  session runs again. **Decline** in the Inbox's own menu closes the card only, and so does the end of its 30 days.
+- When an approval or a send-back could not be told to the agent and was taken back, the project waits again, without a
+  card. A project that waited before this version has none either.
 - Reviewers are told to change nothing, but they can run commands, so nothing stops a command that changes files.
 - While subagents own paths, `edit` and `write` are refused outside them. Shell commands are not checked.
   Where owners in two projects overlap, the deeper path counts; for the same path, the first project.
