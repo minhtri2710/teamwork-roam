@@ -24,11 +24,12 @@ import {
 	Gives,
 	ServerRuntime,
 	SessionAccess,
+	serveRequestTypes,
 	thingServer,
 	WorkspaceKindOf,
 } from "@earendil-works/pi-roam/v1/server";
 import { AgentKind, SessionControl, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
-import { type ProjectId, ProjectKind } from "./contract.ts";
+import { ApprovalCard, type ProjectId, ProjectKind } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { teamworkPlugin } from "./plugin.ts";
 import { endedBy } from "./src/gates.ts";
@@ -51,8 +52,9 @@ const BEFORE_LEVELS = {
 	closeRound: { result: withoutLevel },
 };
 
-export default defineFacet((host) => {
+export default defineFacet((host, facet) => {
 	serveUntold(host);
+	serveRequestTypes(facet, [ApprovalCard]);
 	contribute(host, teamworkPlugin.id("tell-left"), (self) => {
 		const runtime = self.registry(ServerRuntime);
 		self.onLive(async (live) => {
