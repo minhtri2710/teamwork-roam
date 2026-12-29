@@ -95,6 +95,8 @@ it("runs a project from the request to done", async () => {
 	await decide(session, project, (it, ctx) => it.sendBack({ revision: 1, note: "Make it polite" }, ctx));
 	const again = await reaches(session, project, ({ request }) => request.objective === "A polite greeter");
 	assert.equal(again.status, "draft");
+	// A restart that cuts its last answer off would leave that answer to the approval, in place of the work.
+	await idle(session);
 
 	t = await t.restart(context);
 	assert.deepEqual(await reaches(session, project, () => true), again, "kept across a server restart");
