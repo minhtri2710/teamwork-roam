@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Fixed: the card of a project that waits for approval showed the goal also to people who could no longer open the
+  session, as after it was made Private. The card takes it from the project now, for who may read that; the Inbox's list
+  and what is made from it say only that a project was proposed. Cards from before hide it too, while this version runs.
 - New: a project that is blocked or failed also comes as a card in the conversation and the Inbox, in English and
   Vietnamese, with **Open the project**. It says only which of the two it is, decides nothing, and closes once the
   project is resumed, stopped or removed.

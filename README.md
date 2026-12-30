@@ -51,8 +51,14 @@ ends the submission: that is no FAIL and costs no round, and the agent can submi
 - When an approval or a send-back could not be told to the agent and was taken back, the project waits again, without a
   card. A project that waited before this version has none either.
 - After going back to a version without the card, an open card stays in the Inbox, where it can't be answered or
-  declined; the project is decided on its own page. Back in this version the card works again. A version that has only
-  the card for approval closes that of a blocked or failed project; back in this version a new one comes.
+  declined; the project is decided on its own page. Back in this version the card works again. The same holds for a
+  version whose card still kept the goal in Pi's request; it can't raise a new one either. A version that has only the
+  card for approval closes that of a blocked or failed project; back in this version a new one comes.
+- Pi shows a request also to people who were asked and can't open the session any more. So the card for approval holds
+  only which project it is; the goal on it comes from the project, for who may read that. Cards from before hide
+  the goal from others only while this version runs: it stays in Pi's data until the session is removed, and with the
+  plugin off or an older version back Pi sends it again to everyone who was asked. Cards raised by this version stay
+  clean.
 - Reviewers are told to change nothing, but they can run commands, so nothing stops a command that changes files.
 - While subagents own paths, `edit` and `write` are refused outside them. Shell commands are not checked.
   Where owners in two projects overlap, the deeper path counts; for the same path, the first project.

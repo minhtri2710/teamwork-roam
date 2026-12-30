@@ -80,10 +80,14 @@ export const ProjectKind = ProjectKindV2.evolve(
 export type ProjectId = IdOf<typeof ProjectKind>;
 export const ProjectId = str<ProjectId>();
 
-/** The card of a project that waits for approval. Nothing on it decides: it leads to the project. */
+/**
+ * The card of a project that waits for approval. Nothing on it decides: it leads to the project. Everyone who was asked can
+ * read a request for good, also once they may no longer open the session: it holds no word of the project, and the card
+ * draws the goal from the project itself.
+ */
 export const ApprovalCard = teamworkPlugin.request("approval", {
-	version: 1,
-	input: obj({ project: ProjectId, revision: int(), goal: str() }),
+	version: 2,
+	input: obj({ project: ProjectId, revision: int() }),
 	answer: obj({}),
 	raisedBy: "agents",
 	workerRaise: true,
@@ -92,7 +96,15 @@ export const ApprovalCard = teamworkPlugin.request("approval", {
 	answeredBy: { atLeast: participant },
 	lasts: 30 * 86_400_000,
 	title: cardMessages.message("title"),
-	describe: ({ goal }) => goal,
+	describe: () => cardMessages.in(undefined)("proposed"),
+	migrate: {
+		// Version 1 held the goal.
+		input: (old) => {
+			const { project, revision } = old as { project: ProjectId; revision: number };
+			return { project, revision };
+		},
+		answer: () => ({}),
+	},
 });
 
 /** The card of a project that is blocked or failed. It leads there too, and doesn't say which project or why. */
