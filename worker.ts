@@ -128,6 +128,7 @@ export default defineFacet((host, self) => {
 					},
 				],
 				hooks: [
+					hook(GenerationTask, { onRunEnd: () => approvals.askAgain() }),
 					hook(ToolTask, {
 						beforeTool: async (call, api, context) => {
 							const caller = nameOf(conversationKey(api.conversationId));

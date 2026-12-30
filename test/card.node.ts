@@ -1,7 +1,9 @@
 // The card's session on the case's server: its agent proposes a project, which raises the card as in a real one.
 import {
+	type Ctx,
 	BACKGROUND_CONTEXT as context,
 	idOf,
+	type PiRoamPrincipal,
 	Request,
 	SessionRequests,
 	sessionOf,
@@ -14,7 +16,9 @@ import {
 import { makeWorkspace, Things } from "@earendil-works/pi-roam/v1/server";
 import { SessionControl, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { callAnswer, caseServer, ids, owner, testModelProvider, within } from "@earendil-works/pi-roam/v1/testing";
-import { ApprovalCard, ProjectKind } from "../contract.ts";
+import { ApprovalCard, HaltCard, ProjectKind } from "../contract.ts";
+
+type Call = Ctx<PiRoamPrincipal>;
 
 /** A project with `objective` proposed in a new session of `team`: its card, and where Pi put it. */
 export async function proposed(team: WorkspaceId, objective: string) {
@@ -37,6 +41,26 @@ export async function proposed(team: WorkspaceId, objective: string) {
 		const [row] = (await until(list, ({ rows }) => rows.length > 0, within("the project", ctx))).rows;
 		return { workspace, thing: idOf(ProjectKind, row!)! };
 	}, context);
+	return { workspace, thing, ...(await raised(workspace, ApprovalCard.name)) };
+}
+
+/** The same project once a person approved it and it was `status`: the card the session's worker raises for that. */
+export async function halted(team: WorkspaceId, objective: string, status: "blocked" | "failed") {
+	const { workspace, thing } = await proposed(team, objective);
+	const project = async (ctx: Call) => ctx.get(ProjectKind.contract, { workspace, thing });
+	const server = caseServer();
+	const person = await server.client(await owner(server, context), context);
+	await person.root(async (ctx) => withTicks(await project(ctx), "decide")!.approve({ revision: 1 }, ctx), context);
+	await server.host.root(
+		async (ctx) => withTicks(await project(ctx), "work")!.halt({ status, reason: "No secret key" }, ctx),
+		context,
+	);
+	return { thing, ...(await raised(workspace, HaltCard.name)) };
+}
+
+/** The open card of `type` in a session, and where Pi put it. */
+async function raised(workspace: WorkspaceId, name: string) {
+	const server = caseServer();
 	const session = sessionOf(workspace)!;
 	const request = await server.host.root(
 		async (ctx) => {
@@ -44,7 +68,7 @@ export async function proposed(team: WorkspaceId, objective: string) {
 			const limit = within("the card", ctx);
 			for (;;) {
 				const { rows } = await requests.page({ closed: false, limit: 10 }, ctx);
-				const card = rows.find(({ type }) => type === ApprovalCard.name);
+				const card = rows.find(({ type }) => type === name);
 				if (card !== undefined) return card.request;
 				await sleep(20, limit);
 			}
@@ -53,7 +77,8 @@ export async function proposed(team: WorkspaceId, objective: string) {
 		{ principal: { kind: "worker", session } },
 	);
 	// Pi draws the card only at its entry in the conversation, which comes a moment after the raise.
-	const at = await (await server.client(by, context)).root(async (ctx) => {
+	const person = await owner(server, context);
+	const at = await (await server.client(person, context)).root(async (ctx) => {
 		const held = withTicks(await ctx.get(Request, { request }), "view")!;
 		const limit = within("the card's entry", ctx);
 		for (;;) {
@@ -63,5 +88,5 @@ export async function proposed(team: WorkspaceId, objective: string) {
 			await sleep(20, limit);
 		}
 	}, context);
-	return { thing, request, at };
+	return { request, at };
 }

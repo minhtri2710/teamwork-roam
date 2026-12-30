@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- New: a project that is blocked or failed also comes as a card in the conversation and the Inbox, in English and
+  Vietnamese, with **Open the project**. It says only which of the two it is, decides nothing, and closes once the
+  project is resumed, stopped or removed.
+- Fixed: a project that changed twice in quick succession could cut off the closing of its card. It was closed right
+  after, but Pi logged an error.
 - New: a project that waits for approval also comes as a card in the conversation and the Inbox, in English and
   Vietnamese, with its goal and **Open the project**. It can't approve, and closes once the project is decided, changed
   or removed.

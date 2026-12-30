@@ -94,3 +94,17 @@ export const ApprovalCard = teamworkPlugin.request("approval", {
 	title: cardMessages.message("title"),
 	describe: ({ goal }) => goal,
 });
+
+/** The card of a project that is blocked or failed. It leads there too, and doesn't say which project or why. */
+export const HaltCard = teamworkPlugin.request("halt", {
+	version: 1,
+	input: obj({ project: ProjectId, status: HALT.status }),
+	answer: obj({}),
+	raisedBy: "agents",
+	workerRaise: true,
+	notice: false,
+	answeredBy: { atLeast: participant },
+	lasts: 30 * 86_400_000,
+	title: cardMessages.message("haltTitle"),
+	describe: ({ status }) => cardMessages.in(undefined)("halted", status),
+});

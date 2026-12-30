@@ -23,7 +23,9 @@ A port of [pi-teamwork](https://github.com/minhtri2710/pi-teamwork), a Pi CLI ex
 
    After the last milestone, a Success Auditor also checks every requirement.
 4. One objection sends the milestone back. After three failed rounds the project is **blocked** until you choose
-   **Resume**, which gives three more. You can **Stop** a project and resume it later.
+   **Resume**, which gives three more. You can **Stop** a project and resume it later. A project that is blocked, or that
+   the agent gave up as failed, also comes as a card in the conversation and in your Inbox. It says only that, not which
+   project or why, and **Open the project** leads there.
 
 To put the reviewers on another model, ask for a level in the request: `easy`, `medium` or `hard`, as set in Beowulf's
 Utils plugin. You see it in the project before you approve, and the agent can't change it after. Its model is looked up
@@ -37,15 +39,20 @@ ends the submission: that is no FAIL and costs no round, and the agent can submi
 
 ## Limits
 
+- The card of a blocked or failed project closes once you resume or stop it, or it is removed. What follows on the
+  session's worker and **Decline** holds for it too. One that no person closed, as when its 30 days ended, the session was
+  archived or an agent took it back, comes again once the session starts or ends a run, at most once each time.
 - The card closes once its project is approved, sent back, changed or removed; a new proposal brings a new one. The
   session's worker closes it, and only when it knows of that: while the session's agents can't read a project, its card
   stays, also when you have decided. When a project is removed while the session sleeps, the card says it can't be
   reached until the session runs again. **Decline** in the Inbox's own menu closes the card only, and so does the end
-  of its 30 days.
+  of its 30 days. A card for approval that closed as its session was archived doesn't come again once that is restored:
+  the project waits on its own page.
 - When an approval or a send-back could not be told to the agent and was taken back, the project waits again, without a
   card. A project that waited before this version has none either.
 - After going back to a version without the card, an open card stays in the Inbox, where it can't be answered or
-  declined; the project is decided on its own page. Back in this version the card works again.
+  declined; the project is decided on its own page. Back in this version the card works again. A version that has only
+  the card for approval closes that of a blocked or failed project; back in this version a new one comes.
 - Reviewers are told to change nothing, but they can run commands, so nothing stops a command that changes files.
 - While subagents own paths, `edit` and `write` are refused outside them. Shell commands are not checked.
   Where owners in two projects overlap, the deeper path counts; for the same path, the first project.

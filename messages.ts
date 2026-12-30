@@ -46,7 +46,7 @@ export const messages = teamworkPlugin.messages({
 	},
 });
 
-/** The card of a project that waits for approval. */
+/** The cards of a project that waits for a person. */
 export const cardMessages = teamworkPlugin.messages(
 	{
 		en: {
@@ -54,12 +54,20 @@ export const cardMessages = teamworkPlugin.messages(
 			open: "Open the project",
 			closed: "Only the card is closed. You decide in the project.",
 			gone: "This project can't be reached any more.",
+			haltTitle: "Project needs you",
+			halted: (status: "blocked" | "failed") =>
+				({ blocked: "A project is blocked and waits for you.", failed: "A project failed and waits for you." })[
+					status
+				],
 		},
 		vi: {
 			title: "Dự án chờ duyệt",
 			open: "Mở dự án",
 			closed: "Chỉ có thẻ được đóng. Bạn quyết định trong dự án.",
 			gone: "Không còn truy cập được dự án này.",
+			haltTitle: "Dự án cần bạn",
+			halted: (status: "blocked" | "failed") =>
+				({ blocked: "Một dự án bị chặn và đang chờ bạn.", failed: "Một dự án thất bại và đang chờ bạn." })[status],
 		},
 	},
 	"card",
