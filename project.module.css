@@ -10,6 +10,10 @@
 	align-self: stretch;
 }
 
+.card {
+	overflow-wrap: anywhere;
+}
+
 .stop {
 	margin-inline-start: auto;
 }

@@ -26,7 +26,7 @@ import type { Project } from "./project.ts";
 export type Card = {
 	project: ProjectId;
 	/** Missing until the project could be read. */
-	asks?: { revision: number; goal: string };
+	asks?: { revision: number };
 	conversation: string;
 	toolCall: string;
 	invocation: string;
@@ -43,8 +43,6 @@ export const CardsDoc = defineDoc<{ cards: Record<string, Card> }>({
 	checkpointWhen: () => true,
 });
 
-/** How much of a long goal the card shows; the project has all of it. */
-const GOAL_MAX = 300;
 /** The first wait before a project that could not be read is looked at again; each next one is twice as long. */
 const AGAIN_MS = 1_000;
 
@@ -150,11 +148,7 @@ export class ApprovalCards {
 			}
 			let { asks } = card;
 			if (asks === undefined) {
-				if (now !== "over") {
-					const signs = [...now.request.objective];
-					const goal = signs.length > GOAL_MAX ? `${signs.slice(0, GOAL_MAX - 1).join("")}…` : signs.join("");
-					asks = { revision: now.revision, goal };
-				}
+				if (now !== "over") asks = { revision: now.revision };
 				const first = await durable.commit(async (tx) => {
 					const { cards } = await tx.doc(CardsDoc);
 					// Another call's card may ask about this revision already.
@@ -174,7 +168,8 @@ export class ApprovalCards {
 				const request = await host.root(async (ctx) => {
 					const writes = await ctx.get(SessionRequestWrites, { session });
 					const { project, conversation, toolCall, invocation } = card;
-					const input = { project, ...asks };
+					// Not all of `asks`: noted by an older version, it holds the goal.
+					const input = { project, revision: asks.revision };
 					const origin = { conversation, toolCall };
 					const raise = { type: ApprovalCard.name, input, why: "", origin, invocation };
 					const id = card.request ?? (await writes.raise(raise, ctx)).request;

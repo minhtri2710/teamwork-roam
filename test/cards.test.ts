@@ -94,10 +94,10 @@ it("asks with one card for the request there is now, and closes it once that is 
 	await propose("Second", project);
 	await become("closed", "open");
 	const [, { request }] = (await fresh()) as [unknown, { request: RequestId }];
-	const { description } = await asOwner(async (ctx) =>
+	const { input, description } = await asOwner(async (ctx) =>
 		withTicks(await ctx.get(Request, { request }), "view")!.read({}, ctx),
 	);
-	assert.equal(description, "Second");
+	assert.deepEqual([input, description], [{ project, revision: 2 }, "The agent proposed a project."]);
 	await decide(project, "approve");
 	await become("closed", "closed");
 });
@@ -258,17 +258,6 @@ it("closes the card of a project that is removed while it can't be read", async 
 	await become("closed");
 });
 
-it("cuts a long goal on the card", async () => {
-	await begin();
-	await propose("x".repeat(2_000));
-	await become("open");
-	const { request } = (await fresh())[0]!;
-	const { description } = await asOwner(async (ctx) =>
-		withTicks(await ctx.get(Request, { request }), "view")!.read({}, ctx),
-	);
-	assert.equal(description, `${"x".repeat(299)}…`);
-});
-
 it("tries a card that Pi refuses once for a change, not again and again, and goes on with the others", async (test) => {
 	await begin();
 	const project = await propose("Refused");
@@ -283,7 +272,7 @@ it("tries a card that Pi refuses once for a change, not again and again, and goe
 	await note((cards) => {
 		const [[key, card]] = Object.entries(cards).filter(([, one]) => one.project === project) as [[string, Card]];
 		delete cards[key];
-		cards.refused = { ...card, asks: { revision: -1, goal: "" }, request: "none" as RequestId };
+		cards.refused = { ...card, asks: { revision: -1 }, request: "none" as RequestId };
 		cards[key] = card;
 	});
 	const said = test.mock.method(console, "error", () => {});

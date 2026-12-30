@@ -7,11 +7,12 @@ import { componentPage } from "@earendil-works/pi-roam/v1/testing/component";
 import { PageView, RequestCard, usePageView } from "@earendil-works/pi-roam/v1/web";
 import { waitFor } from "@testing-library/dom";
 import { ProjectKind } from "../contract.ts";
-import { proposed } from "./card.node.ts";
+import { makePrivate, proposed } from "./card.node.ts";
 import { stored } from "./project-view.node.ts";
 
 /** A wait that fails by itself. */
 const SOON = { timeout: 5_000 };
+const after = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function opened(language = "en", goal = "A polite greeter") {
 	const page = await componentPage({
@@ -88,9 +89,50 @@ for (const width of [380, 1200])
 			assert.equal((await stored({ session, thing })).status, "draft");
 		});
 
+for (const written of [false, true])
+	for (const ms of [0, 50, 100, 200])
+		it(`opens the project at the first touch held ${ms} ms${written ? " while an answer moves the card up" : ""}`, async () => {
+			const { page, thing } = await opened();
+			await page.setViewport({ width: 380, height: 800, phone: true });
+			const root = document.querySelector<HTMLElement>("#root")!;
+			let above = 400;
+			const line = () => {
+				above -= 24;
+				root.style.paddingTop = `${above}px`;
+			};
+			line();
+			const open = await page.screen.findByRole("button", { name: "Open the project" }, SOON);
+			const lines = written ? setInterval(line, 300) : undefined;
+			try {
+				await after(900);
+				await page.user.mouse.move(open);
+				await page.user.mouse.down();
+				await after(ms);
+				await page.user.mouse.up();
+				await waitFor(() => assert.ok(location.pathname.endsWith(`/t/${thing}`), location.pathname), SOON);
+			} finally {
+				clearInterval(lines);
+			}
+		});
+
+it("shows the goal no longer to a person who may not open the session any more", async () => {
+	const { page, session } = await opened();
+	await page.screen.findByText("A polite greeter", {}, SOON);
+	await makePrivate(session);
+	await waitFor(() => assert.equal(page.screen.queryByText("A polite greeter"), null), SOON);
+	assert.deepEqual(buttons(), []);
+	assert.doesNotMatch(document.body.innerHTML, /polite greeter/);
+});
+
+it("cuts a long goal", async () => {
+	const { page } = await opened("en", "x".repeat(2_000));
+	await page.screen.findByText(`${"x".repeat(299)}…`, {}, SOON);
+});
+
 it("speaks Vietnamese", async () => {
 	const { page } = await opened("vi");
 	await page.screen.findByText("Dự án chờ duyệt", {}, SOON);
+	await page.screen.findByText("Agent đã đề xuất một dự án.", {}, SOON);
 	await page.screen.findByRole("button", { name: "Mở dự án" }, SOON);
 });
 

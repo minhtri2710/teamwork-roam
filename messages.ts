@@ -51,12 +51,14 @@ export const cardMessages = teamworkPlugin.messages(
 	{
 		en: {
 			title: "Project to approve",
+			proposed: "The agent proposed a project.",
 			open: "Open the project",
 			closed: "Only the card is closed. You decide in the project.",
 			gone: "This project can't be reached any more.",
 		},
 		vi: {
 			title: "Dự án chờ duyệt",
+			proposed: "Agent đã đề xuất một dự án.",
 			open: "Mở dự án",
 			closed: "Chỉ có thẻ được đóng. Bạn quyết định trong dự án.",
 			gone: "Không còn truy cập được dự án này.",

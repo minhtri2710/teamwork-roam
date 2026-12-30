@@ -3,11 +3,13 @@ import {
 	BACKGROUND_CONTEXT as context,
 	idOf,
 	Request,
+	type SessionId,
 	SessionRequests,
 	sessionOf,
 	sleep,
 	ThingsList,
 	until,
+	Workspace,
 	type WorkspaceId,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
@@ -64,4 +66,14 @@ export async function proposed(team: WorkspaceId, objective: string) {
 		}
 	}, context);
 	return { thing, request, at };
+}
+
+/** Makes `session` Private: who is only in the workspace around it loses it. */
+export async function makePrivate(session: SessionId): Promise<void> {
+	const server = caseServer();
+	const person = await server.client(await owner(server, context), context);
+	await person.root(async (ctx) => {
+		const place = await ctx.get(Workspace, { workspace: session as unknown as WorkspaceId });
+		await withTicks(place, "share")!.setPrivate({ private: true }, ctx);
+	}, context);
 }
