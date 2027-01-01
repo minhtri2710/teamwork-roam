@@ -49,7 +49,19 @@ import {
 import { HALT, ProjectId, ProjectKind, Workers } from "./contract.ts";
 import { teamworkPlugin } from "./plugin.ts";
 import { ApprovalCards } from "./src/cards.ts";
-import { endedBy, FINAL_GATE, type Gate, gateTask, judge, replySchema, reviewer } from "./src/gates.ts";
+import {
+	blockedBy,
+	endedBy,
+	FINAL_GATE,
+	type Gate,
+	gateTask,
+	isReviewer,
+	judge,
+	LANE,
+	LANE_RUN,
+	replySchema,
+	reviewer,
+} from "./src/gates.ts";
 import { levelModel, unused } from "./src/levels.ts";
 import { type Claim, refusal } from "./src/ownership.ts";
 import {
@@ -71,8 +83,8 @@ const STOP = agentTool(SubagentToolsKind.name, "stop");
 const OPEN = agentTool(Workspace.name, "open");
 const ASK = agentTool(Workspace.name, "ask");
 
-/** What a reviewer gets: reading and commands. No edit or write, none of the project's tools. */
-const REVIEW_TOOLS = ["read", "bash", "codemode"];
+/** What a reviewer gets: reading and commands, also in the lane. No edit or write, none of the project's tools. */
+const REVIEW_TOOLS = ["read", "bash", "codemode", LANE];
 /** Reviewers a gate gets in one submission when each is ended before it answers, by restarts or from outside. */
 const ATTEMPTS = 5;
 
@@ -141,6 +153,13 @@ export default defineFacet((host, self) => {
 										`teamwork: ${to} belongs to a project or submission that a person stopped: it works on once they ` +
 										"resume the project. For other work, start a subagent of another name.",
 								};
+							if (call.name.startsWith(`${LANE}__`) && call.name !== LANE_RUN) {
+								const known = settings.value;
+								const main = known?.known === true && known.main === conversationKey(api.conversationId);
+								// One whose name isn't known yet may be a reviewer.
+								if (!main && (caller === undefined || isReviewer(caller)))
+									return { block: "teamwork: a reviewer gets this only to run commands in the lane" };
+							}
 							if (call.name !== "edit" && call.name !== "write") return undefined;
 							const all = projects().flatMap(({ project: { status, workers } }) =>
 								workers.map((worker) => ({ ...worker, status, running: status === "running" })),
@@ -409,7 +428,11 @@ function submit() {
 
 type Context = Parameters<ToolExecutionApi["agent"]>[0];
 
-/** Runs the current milestone's gates at once, then the Success Auditor when they passed and it is due. */
+/**
+ * Runs the current milestone's gates at once, then the Success Auditor when they passed and it is due. Where one could not
+ * judge, as a command was refused, and none objects, the submission ends without a verdict, at no cost in rounds. An
+ * objection counts as ever: the round fails by it, and says which gate was blocked.
+ */
 async function review(
 	project: Project,
 	model: ModelChoice | undefined,
@@ -418,9 +441,27 @@ async function review(
 	context: Context,
 ): Promise<VerdictOf[]> {
 	const gates = requiredGates(project);
-	const check = (gate: Gate) => reviewed(project, gate, model, run, api, context);
-	const verdicts = await Promise.all(gates.filter((gate) => gate !== FINAL_GATE).map(check));
-	if (gates.includes(FINAL_GATE) && verdicts.every(({ pass }) => pass)) verdicts.push(await check(FINAL_GATE));
+	const check = async (some: readonly Gate[]) => {
+		const all = await Promise.all(some.map((gate) => reviewed(project, gate, model, run, api, context)));
+		const blocked = all.filter((one) => "blocked" in one);
+		const verdicts = all.filter((one): one is VerdictOf => !("blocked" in one));
+		if (blocked.length === 0) return verdicts;
+		if (verdicts.some(({ pass }) => !pass)) {
+			const unjudged = blocked.map(({ gate, blocked }) => ({
+				gate,
+				pass: false,
+				summary: `Blocked, so this says nothing about the work: ${blocked}`.slice(0, 4_000),
+			}));
+			return [...verdicts, ...unjudged];
+		}
+		throw new Error(
+			`teamwork: ${blocked.map(({ gate, blocked }) => `the ${gate} was blocked: ${blocked}`).join(" ")} So this submission ended ` +
+				"without a verdict: it did not pass, no test of the work failed by that, and it costs no round. Once that " +
+				"command can run, submit again; if only the person can allow it, tell them.",
+		);
+	};
+	const verdicts = await check(gates.filter((gate) => gate !== FINAL_GATE));
+	if (gates.includes(FINAL_GATE) && verdicts.every(({ pass }) => pass)) verdicts.push(...(await check([FINAL_GATE])));
 	return verdicts;
 }
 
@@ -435,7 +476,7 @@ async function reviewed(
 	run: number,
 	api: ToolExecutionApi,
 	context: Context,
-): Promise<VerdictOf> {
+): Promise<VerdictOf | { readonly gate: Gate; readonly blocked: string }> {
 	const milestone = current(project)!;
 	for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
 		const name = reviewer(milestone.id, gate, run, attempt);
@@ -457,6 +498,8 @@ async function reviewed(
 		const orphaned = answer?.error === "It ended without an answer (aborted).";
 		if (done !== undefined && !orphaned && !done.diagnostics.some(({ code }) => code === "interrupted")) {
 			const error = done.isError ? done.diagnostics.map(({ message }) => message).join(" ") : undefined;
+			const blocked = blockedBy(answer);
+			if (blocked !== undefined) return { gate, blocked };
 			return judge(project, gate, answer ?? (error === undefined ? undefined : { error }));
 		}
 		await api.executeTool(STOP, { name, archive: true }, context, { key: `${gate}-${attempt}-stop` });

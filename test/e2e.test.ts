@@ -5,7 +5,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, afterEach, beforeEach, it } from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import {
 	type Ctx,
 	BACKGROUND_CONTEXT as context,
@@ -39,6 +39,8 @@ import type { Project } from "../src/project.ts";
 import { inTime } from "./in-time.ts";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
+/** As in `lane.test.ts`: a checkout of the Lane plugin, for what reviewers run in it. */
+const LANE = process.env.LANE_ROAM;
 const T = "tools.beowulf__teamwork__project__";
 const script = (code: string) => callAnswer("codemode", { code });
 /** Every reviewer's reply; the Success Auditor's too, which names each requirement. */
@@ -77,7 +79,10 @@ const dir = mkdtempSync(join(tmpdir(), "teamwork-e2e-"));
 after(() => rmSync(dir, { recursive: true, force: true }));
 
 beforeEach(async () => {
-	t = await inTime("the server", testServer({ plugins: [ROOT, TEST_MODEL_PROVIDER] }, context));
+	t = await inTime(
+		"the server",
+		testServer({ plugins: [ROOT, ...(LANE === undefined ? [] : [LANE]), TEST_MODEL_PROVIDER] }, context),
+	);
 	owner = await inTime("the owner", machineOwner(t, context));
 });
 afterEach(() => t && inTime("the end", t.close(context)));
@@ -110,15 +115,19 @@ it("runs a project from the request to done", async () => {
 	);
 });
 
-/** A session with a running project: eve owns a path, guest is no part of it, and three reviewers check; all are slow. */
-async function busy(log: string) {
+/**
+ * A session with a running project: eve owns a path, guest is no part of it, and three reviewers check; all are slow.
+ * `inLane`: the reviewers run theirs in the lane, one at a time.
+ */
+async function busy(log: string, inLane = false) {
+	const run = inLane ? "beowulf__lane__tools__run" : "bash";
 	const slow = (name: string) =>
 		`await tools.bash({ command: "echo ${name} >> '${log}'; sleep 6; echo ${name} ended >> '${log}'" });`;
 	const helper = async (name: string) => ({ name, task: "Help", model: await modelOf([script(slow(name)), "Done."]) });
 	const session = await sessionSaying([
 		// A reviewer starts here too, and may not propose.
 		script(
-			`try { const { project } = await ${T}propose({ name: "Greeter", request: ${request("A greeter")} }); store("p", project); } catch { ${slow("reviewer")} }`,
+			`try { const { project } = await ${T}propose({ name: "Greeter", request: ${request("A greeter")} }); store("p", project); } catch { ${slow("reviewer").replace("bash", run)} }`,
 		),
 		"Proposed.",
 		script(`const project = load("p");
@@ -134,8 +143,10 @@ async function busy(log: string) {
 	const { revision } = await reaches(session, project, ({ status }) => status === "draft");
 	await idle(session);
 	await decide(session, project, (it, ctx) => it.approve({ revision }, ctx));
-	for (let i = 0; i < 150 && logged().length < 5; i++) await sleep(100, context);
-	assert.deepEqual(logged(), ["eve", "guest", "reviewer", "reviewer", "reviewer"]);
+	const reviewers = Array.from({ length: inLane ? 1 : 3 }, () => "reviewer");
+	const begun = () => logged().filter((line) => !line.endsWith("ended"));
+	for (let i = 0; i < 150 && begun().length < 2 + reviewers.length; i++) await sleep(100, context);
+	assert.deepEqual(begun(), ["eve", "guest", ...reviewers]);
 	return { session, project, logged };
 }
 
@@ -176,6 +187,26 @@ it("ends the reviewers of a submission that was stopped, and leaves the workers"
 	await sleep(1000, context);
 	assert.deepEqual(logged(), ["eve", "eve ended", "guest", "guest ended", "reviewer", "reviewer", "reviewer"]);
 });
+
+it(
+	"frees the lane of a stopped project's reviewers, those that wait too",
+	{ skip: LANE === undefined && "needs LANE_ROAM" },
+	async () => {
+		const { Lane } = await import(pathToFileURL(join(LANE!, "contract.ts")).href);
+		const { session, project, logged } = await busy(join(dir, "lane"), true);
+		const seats = (wanted: number) =>
+			asOwner(async (ctx) => {
+				const lane = (await ctx.get(Lane, {})) as unknown as { seats: never };
+				await until(lane.seats, (now: readonly unknown[]) => now.length === wanted, within("the lane", ctx));
+			});
+		await inTime("the reviewers in the lane", seats(3));
+		await decide(session, project, (it, ctx) => it.stop({ note: "" }, ctx));
+		await inTime("the free lane", seats(0));
+		await sleep(7000, context);
+		const reviewers = logged().filter((line) => line.startsWith("reviewer"));
+		assert.deepEqual(reviewers, ["reviewer"], "the one that ran was cut off, and none came after it");
+	},
+);
 
 /** A session whose model answers with `answers` in turn, each of its agents from the first. */
 async function sessionSaying(answers: readonly string[]): Promise<SessionId> {

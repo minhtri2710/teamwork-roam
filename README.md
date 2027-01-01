@@ -60,6 +60,13 @@ ends the submission: that is no FAIL and costs no round, and the agent can submi
   plugin off or an older version back Pi sends it again to everyone who was asked. Cards raised by this version stay
   clean.
 - Reviewers are told to change nothing, but they can run commands, so nothing stops a command that changes files.
+- Reviewers get `read`, `bash`, code mode and, where the Heavy lane plugin is installed, its `run`, for whole test suites
+  and builds that it holds back from `bash`. They take turns there, so a submission may wait long. Pi gives a subagent
+  all of a plugin's tools or none, so they see the lane's `make`, `config` and `switch` too, but a call is refused.
+- When a command that a reviewer needs is refused, or a person stops it, the reviewer answers that it was blocked. The
+  submission then ends without a verdict: the milestone doesn't pass, and it costs no round. If another reviewer objects,
+  the round fails by that as ever, and says who was blocked. Whether a command was
+  refused or failed is the reviewer's word.
 - While subagents own paths, `edit` and `write` are refused outside them. Shell commands are not checked.
   Where owners in two projects overlap, the deeper path counts; for the same path, the first project.
 - **Stop** ends the project's reviewers and the subagents that own its paths, also one that starts later or goes on after
@@ -95,3 +102,5 @@ npm test
 ```
 
 The page tests need Chrome or Chromium; `CHROMIUM_BIN` names one they do not find by themselves.
+
+`LANE_ROAM=<checkout of lane-roam> npm test` runs `test/lane.test.ts` and `test/e2e.test.ts` beside that plugin; unset, they run where there is none.

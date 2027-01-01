@@ -1,7 +1,7 @@
 // The state machine: what each step needs, what a round comes to, and when a person is needed.
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { type Gate, gateTask, integrityRule, judge } from "../src/gates.ts";
+import { blockedBy, type Gate, gateTask, integrityRule, isReviewer, judge, reviewer } from "../src/gates.ts";
 import * as steps from "../src/project.ts";
 import { type Decision, stands } from "../src/untold.ts";
 
@@ -248,4 +248,17 @@ it("takes no reply for a crash: requirements that are no list of verdicts are no
 		assert.match(last.summary, /Not passed: R1, R2/);
 	}
 	assert.equal(judge(project, "critic", { result: null }).pass, false);
+});
+
+it("takes only BLOCKED for a reviewer that could not judge, which is no pass either", () => {
+	const blocked = { verdict: "BLOCKED", summary: "npm test was refused" };
+	assert.equal(blockedBy({ result: blocked }), "npm test was refused");
+	assert.equal(judge(running(), "critic", { result: blocked }).pass, false);
+	for (const result of [{ verdict: "FAIL", summary: "BLOCKED" }, { verdict: "PASS", summary: "ok" }, null, undefined])
+		assert.equal(blockedBy({ result }), undefined);
+});
+
+it("knows a reviewer by its name", () => {
+	assert.equal(isReviewer(reviewer("M12", "success-auditor", 4321, 2)), true);
+	for (const name of ["ann", "M1 critic", "main"]) assert.equal(isReviewer(name), false, name);
 });
