@@ -508,6 +508,43 @@ it("gives a gate five reviewers that are ended from outside, then ends the submi
 	assert.match(await script(submit, pass), /"passed":\s*true/);
 });
 
+it("ends a submission without a verdict when a reviewer was blocked, at no cost, unless another objects", async () => {
+	const project = await running("Blocked");
+	const submit = `return await ${T}submit({ project: "${project}", evidence: "ran it" })`;
+	const gates: string[] = [];
+	const blocking =
+		(critic: boolean, blocked = "auditor"): Step =>
+		({ messages }) => {
+			const gate = gateOf(messages);
+			if (gate === undefined) return fauxAssistantMessage("ok");
+			gates.push(gate);
+			if (gate === blocked) {
+				const requirements = [{ id: "R1", verdict: "BLOCKED" }];
+				return calls("reply", { verdict: "BLOCKED", summary: "npm test was refused", requirements });
+			}
+			return verdict(gate !== "critic" || critic, "the door is open");
+		};
+	const said = await script(submit, blocking(true));
+	assert.match(said, /the auditor was blocked: npm test was refused.*did not pass.*no round/);
+	assert.deepEqual(gates.toSorted(), ["auditor", "challenger", "critic"], "no Success Auditor");
+	const { milestones, status } = await reaches(project, ({ open }) => open === null);
+	const [{ allowed, rounds, done }] = milestones as [(typeof milestones)[number]];
+	assert.deepEqual(
+		[status, done, allowed - rounds.length, rounds.map((one) => one.verdicts)],
+		["running", false, 3, [[]]],
+	);
+	const last = await script(submit, blocking(true, "success-auditor"));
+	assert.match(last, /the success-auditor was blocked: npm test was refused.*did not pass.*no round/);
+	const objected = await script(submit, blocking(false));
+	assert.match(objected, /"passed":\s*false/);
+	assert.match(objected, /"roundsLeft":\s*2/);
+	assert.match(objected, /the door is open/);
+	assert.match(objected, /Blocked, so this says nothing about the work: npm test was refused/);
+	const pass: Step = ({ messages }) =>
+		gateOf(messages) === undefined ? fauxAssistantMessage("ok") : verdict(true, "fine");
+	assert.match(await script(submit, pass), /"passed":\s*true/);
+});
+
 it("finishes a review that a restart cut off, as the same round", async () => {
 	const project = await running("Restarted");
 	const seen: string[] = [];

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- Fixed: reviewers couldn't run a whole test suite or build where the Heavy lane plugin holds those back from `bash`. They
+  get the lane's `run` now, and nothing else more.
+- New: a reviewer that can't judge because a command was refused says so. Unless another
+  reviewer objects, the submission then ends without a verdict, at no cost in rounds, instead of counting as failed work.
 - Fixed: the card of a project that waits for approval showed the goal also to people who could no longer open the
   session, as after it was made Private. The card takes it from the project now, for who may read that; the Inbox's list
   and what is made from it say only that a project was proposed. Cards from before hide it too, while this version runs.
